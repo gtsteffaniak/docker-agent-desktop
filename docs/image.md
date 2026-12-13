@@ -63,11 +63,21 @@ with `dad-apt` (below), or as root.
 
 ## Runtime user
 
-The image runs as `bot` (uid 1000) by default. In that mode:
+The image starts as root, installs the nftables egress ruleset (`DAD_EGRESS`, needs
+`--cap-add=NET_ADMIN`), then drops every privilege into `bot` (uid/gid 1000) via
+`setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all --ambient-caps=-all
+--no-new-privs` and re-executes the entrypoint. In that mode, as before:
 
-- Apps, Chromium and the agent run as `bot`.
+- Apps, Chromium and the agent run as `bot` with no capabilities, and cannot alter the firewall.
 - `apt-get install` and writes to system paths fail. Use `dad-apt` for user-level packages.
 - The home directory `/home/bot` is writable. `~/.local/bin` is first on `PATH`.
+
+Because the image's default user is now root, `docker exec <name> bash` opens a root shell
+(the entrypoint drop does not apply to exec sessions). Use `docker exec --user 1000:1000
+<name> bash` for a `bot` shell. Existing containers must be recreated to gain `NET_ADMIN`
+and the root entrypoint. On rootless Docker or Podman without `NET_ADMIN`, run with
+`--user 1000:1000 -e DAD_EGRESS=open` (no egress filtering). See
+[configuration.md](configuration.md#egress-firewall-dad_egress) and [security.md](security.md).
 
 ## Installing software without root (dad-apt)
 
@@ -108,15 +118,14 @@ Limits:
 
 ## Installing software as root
 
-Run the container as root to install packages with apt. The desktop still starts, because the entrypoint and agent work as root too.
+Exec a root shell in a running container to install packages with apt. The desktop itself
+still runs as `bot`: the entrypoint drops privileges before starting dad, whatever user
+`docker exec` uses.
 
 ```bash
 # Start a root shell in a running container
 docker exec -u root -it dad-dev bash
 apt-get update && apt-get install -y --no-install-recommends jq
-
-# Or run the container as root from the start
-docker run --user root ... docker-agent-desktop:dev
 ```
 
 Packages installed this way live in the container's writable layer. They are lost when the container is removed. To keep them, build a derived image:
@@ -126,7 +135,8 @@ FROM docker-agent-desktop:dev
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends jq \
  && rm -rf /var/lib/apt/lists/*
-USER 1000:1000
+# Leave the default user alone: the entrypoint needs to start as root to
+# install the egress ruleset, then drops to bot itself.
 ```
 
 ## SSH client
@@ -134,7 +144,7 @@ USER 1000:1000
 With `WITH_SSH_CLIENT=true` the image has `ssh`, `scp` and `ssh-keygen`. The image does not run an SSH server. Mount keys and known hosts into the home directory, with the permissions ssh requires:
 
 ```bash
-docker run -v dad-ssh:/home/bot/.ssh ... docker-agent-desktop:dev
+docker run --cap-add=NET_ADMIN -v dad-ssh:/home/bot/.ssh ... docker-agent-desktop:dev
 ```
 
 Put keys in the `dad-ssh` volume, owned by uid 1000 with mode 600 for private keys. Do not mount the host's `~/.ssh` read-write unless you accept that the container can read and change it.

@@ -50,6 +50,6 @@ Printable keys reach GTK apps directly. The `dad-windows` module stops GTK from 
 `DAD_DESKTOP_DIR` serves the desktop from a directory instead of the embedded copy, so CSS and JavaScript changes can be tried without rebuilding the image:
 
 ```bash
-docker run --rm -p 8080:8080 -e DAD_TOKEN=dev-token \
+docker run --rm --cap-add=NET_ADMIN -p 8080:8080 -e DAD_TOKEN=dev-token \
   -e DAD_DESKTOP_DIR=/desk -v "$PWD/cmd/dad/desktop:/desk:ro" docker-agent-desktop:dev
 ```

@@ -227,6 +227,9 @@ func (a *Agent) execShell(ctx context.Context, req ShellExecRequest) (ShellExecR
 	job.seq = shellJobs.seq
 	shellJobs.jobs[id] = job
 	shellJobs.mu.Unlock()
+	// The job (and anything it forks from now on) should lose an OOM race
+	// against dad itself. Best-effort: short-lived jobs may already be gone.
+	a.protectChildOOM(cmd.Process.Pid)
 
 	go func() {
 		waitErr := cmd.Wait()

@@ -1,0 +1,48 @@
+# Recommended production settings for docker-agent-desktop.
+#
+#   docker compose -f docker-compose.example.yml up -d
+#
+# Requires DAD_TOKEN in the environment (or a .env file): the container
+# refuses to start without it. See docs/configuration.md for DAD_EGRESS.
+services:
+  dad:
+    image: ghcr.io/gtsteffaniak/docker-agent-desktop:latest
+    container_name: docker-agent-desktop
+    # Publish on loopback only: anyone who can reach the port and guesses
+    # or steals the token owns the desktop. Put a TLS reverse proxy in
+    # front if remote access is needed.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DAD_TOKEN: "${DAD_TOKEN:?set DAD_TOKEN in the environment or a .env file}"
+      # OS-level egress firewall, installed by the root entrypoint before
+      # privileges drop to uid 1000. "public" (default) drops RFC1918,
+      # link-local/metadata, CGNAT and IPv6 ULA destinations. Use
+      # "web-only" for default-deny, or "open" only where CAP_NET_ADMIN
+      # is unavailable (rootless Docker, Podman). See docs/security.md.
+      DAD_EGRESS: "public"
+      # DAD_EGRESS_ALLOW: "192.168.1.0/24,100.64.0.0/10"  # CIDRs/IPs only
+    # The entrypoint needs NET_ADMIN once, at boot, to install the egress
+    # ruleset; it then drops all capabilities via setpriv, so dad and its
+    # children run with none. No other capability is granted.
+    cap_add:
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+    # Resource ceilings (cgroup limits enforced by the container runtime).
+    mem_limit: 2g
+    cpus: "2.0"
+    pids_limit: 512
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    volumes:
+      # Home (installed packages from dad-apt, recordings, app data)
+      # persists here across container recreation — which matters because
+      # image upgrades and capability changes require recreation.
+      - dad-home:/home/bot
+    restart: unless-stopped
+
+volumes:
+  dad-home:

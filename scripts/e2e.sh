@@ -15,8 +15,10 @@ trap 'rm -rf "$WORKDIR"; $DOCKER rm -f "$NAME" "$NAME-tier" >/dev/null 2>&1 || t
 
 fail() { echo "FAIL: $*" >&2; $DOCKER logs "$NAME" 2>&1 | tail -n 50 >&2 || true; exit 1; }
 
-# Port 0 lets Docker pick a free host port on loopback only.
-$DOCKER run -d --name "$NAME" -p 127.0.0.1::8080 \
+# Port 0 lets Docker pick a free host port on loopback only. NET_ADMIN lets
+# the root entrypoint install the nftables egress ruleset before dropping
+# to uid 1000 (DAD_EGRESS=public is the image default).
+$DOCKER run -d --name "$NAME" --cap-add=NET_ADMIN -p 127.0.0.1::8080 \
   -e DAD_TOKEN="$TOKEN" \
   -e DAD_BROWSER_START=boot \
   -e DAD_BROWSER_HOME=about:blank \
@@ -222,6 +224,19 @@ for port in 8081 8082 8083; do
 done
 echo OK
 
+echo "== egress firewall: ruleset installed, dad dropped to bot, metadata unreachable =="
+$DOCKER exec "$NAME" nft list table inet dad_egress >/dev/null 2>&1 \
+  || fail "dad_egress nftables table missing (DAD_EGRESS ruleset not installed)"
+$DOCKER exec "$NAME" sh -c 'nft list table inet dad_egress | grep -q "169.254.0.0/16 drop"' \
+  || fail "dad_egress table has no metadata drop rule"
+# shellcheck disable=SC2016 # expands inside the container
+$DOCKER exec "$NAME" sh -c 'ps -o user= -p "$(pgrep -x dad | head -n 1)"' | grep -q '^bot' \
+  || fail "dad is not running as bot after the entrypoint privilege drop"
+if $DOCKER exec "$NAME" curl -sf -m 3 http://169.254.169.254/ >/dev/null 2>&1; then
+  fail "cloud metadata address reachable from inside the container despite DAD_EGRESS=public"
+fi
+echo OK
+
 echo "== v1 api and MCP (real Chromium + broadwayd) =="
 python3 -I "$(dirname "$0")/e2e_v1.py" "$BASE" "$TOKEN" "$NAME" "$DOCKER" || fail "v1/MCP e2e"
 
@@ -231,9 +246,11 @@ echo "== rootless package tier: dad-apt installs as uid 1000 into a home volume,
 # the install survived in the volume alone.
 tier_run() {
   $DOCKER rm -f "$NAME-tier" >/dev/null 2>&1 || true
-  $DOCKER run -d --name "$NAME-tier" -v "$HOMEVOL:/home/bot" \
+  $DOCKER run -d --name "$NAME-tier" --cap-add=NET_ADMIN -v "$HOMEVOL:/home/bot" \
     -e DAD_TOKEN="$TOKEN" -e DAD_BROWSER_START=off -e DAD_AUTOSTART_APPS=0 "$IMAGE" >/dev/null
-  $DOCKER exec "$NAME-tier" bash -c "$1"
+  # The image now starts as root (for the egress ruleset) and drops to bot
+  # in the entrypoint; exec would otherwise default to root, so pin bot.
+  $DOCKER exec --user 1000:1000 "$NAME-tier" bash -c "$1"
 }
 # shellcheck disable=SC2016 # expands inside the container
 tier_run '

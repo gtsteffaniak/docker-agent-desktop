@@ -7,6 +7,31 @@ if [[ -z "${DAD_TOKEN:-}" ]]; then
   exit 1
 fi
 
+# Phase 1 (root): install the nftables egress ruleset, then drop every
+# privilege and re-exec this script as uid/gid 1000 ("bot"). The drop uses
+# setpriv with --no-new-privs and all capability sets cleared, so neither
+# dad nor any shell it spawns can flush or alter the rules afterwards.
+#
+# Fail-closed: when DAD_EGRESS is not "open" (default "public"), dad egress
+# apply exits non-zero unless this process is root holding CAP_NET_ADMIN
+# and nft loads the ruleset. set -e turns that into a refused start; the
+# container never silently runs with unfiltered egress.
+if [[ "${DAD_PRIV_DROPPED:-}" != "1" ]]; then
+  if [[ "${DAD_EGRESS:-public}" != "open" ]]; then
+    /usr/local/bin/dad egress apply
+  fi
+  if [[ "$(id -u)" == "0" ]]; then
+    export DAD_PRIV_DROPPED=1
+    exec setpriv --reuid=1000 --regid=1000 --clear-groups \
+      --inh-caps=-all --ambient-caps=-all --no-new-privs \
+      "$0" "$@"
+  fi
+  # Already unprivileged (only reachable with DAD_EGRESS=open, e.g.
+  # --user 1000 on rootless Docker or Podman): run as-is.
+  export DAD_PRIV_DROPPED=1
+fi
+
+# Phase 2 (uid 1000, capabilities cleared): the desktop as before.
 export HOME=/home/bot
 export USER=bot
 export GDK_BACKEND=broadway

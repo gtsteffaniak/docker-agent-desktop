@@ -30,10 +30,11 @@ Every window is drawn by the web desktop. A GTK app renders into its own `broadw
 | `broadwayd` | Broadway display server, one per GTK app, on the port in its `apps.d` entry. |
 | `internal/apps` | Parses the `apps.d` registry: id, name, icon, order, port and exec. |
 | `internal/broadway` | Broadway protocol client. Used for the display screenshot and input endpoints. |
-| `internal/cdp` | DevTools client for the Chromium screencast (started on the first viewer, stopped after the last), on-demand screenshots, navigation state, history and input. |
+| `internal/cdp` | DevTools client for the Chromium screencast (started on the first viewer, stopped after the last), on-demand screenshots, navigation state, history and input. Also the Fetch-layer egress classifier spiked for Phase 3 (`fetchguard.go`). |
+| `internal/egress` | Builds and applies the nftables OUTPUT ruleset (`DAD_EGRESS`), fail-closed. `dad egress apply|print` is run by the root entrypoint phase, before the privilege drop. |
 | `dad-playwright` (`docker/rootfs/usr/local/lib/dad-playwright`) | Node CLI on `playwright-core`. Attaches to the running Chromium over CDP to drive it, record actions and a trace into `~/recordings`, and replay recordings (see [playwright.md](playwright.md)). |
 | `dad-apt` (`docker/rootfs/usr/local/bin/dad-apt`) | Rootless package tier: unpacks Debian packages under `/home/bot` and runs them under PRoot (see [image.md](image.md#installing-software-without-root-dad-apt)). |
-| `docker/rootfs/usr/local/bin/entrypoint.sh` | Starts the first broadwayd (terminal's display) in the background, launches a D-Bus session, then execs `dad` (does not wait on broadwayd; dad reconnects). |
+| `docker/rootfs/usr/local/bin/entrypoint.sh` | Root phase: installs the egress ruleset, then `setpriv`-drops to `bot` (uid 1000, no capabilities) and re-execs. Bot phase: starts the first broadwayd (terminal's display) in the background, launches a D-Bus session, then execs `dad` (does not wait on broadwayd; dad reconnects). |
 | `tini` | PID 1. Reaps children and forwards signals to the process group. |
 
 ## Notes

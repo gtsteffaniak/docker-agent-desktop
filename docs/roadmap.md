@@ -5,7 +5,7 @@
 - The desktop has no clipboard sharing between apps, and no audio.
 - Broadway command parsing for some opcodes (`r`, `R`, `p`, `g`, `u`, `k`) skips fields without checking their widths against the protocol. Verify against GTK's `broadway.js` before relying on them.
 - Chromium runs with `--no-sandbox` inside the container. Acceptable for a single-tenant container, but revisit before multi-tenant use.
-- No resource limits are documented yet. Recommended run flags: `--memory`, `--pids-limit`, `--cap-drop=ALL`, `--read-only` with writable volumes for `/home/bot`.
+- Loopback is reachable from Chromium at the OS layer (dad, Broadway and CDP live there). Phase 3 closes it inside the browser: the CDP proxy + `Fetch` interception design is spiked and verified (see [security.md](security.md)); remaining work is wiring the proxy and resolving public names at the proxy before dialing.
 
 ## Done
 
@@ -15,7 +15,12 @@
 - MCP server wrapping the same surface at `POST /mcp` (see [mcp.md](mcp.md)).
 - Playwright on the live browser: `dad-playwright` attaches over CDP to drive, record (codegen script + trace) and replay (see [playwright.md](playwright.md)).
 
+## Done (Phase 1a)
+
+- OS-level fail-closed egress (`DAD_EGRESS` nftables modes + `DAD_EGRESS_ALLOW`), root entrypoint with `setpriv` privilege drop to `bot`, child `oom_score_adj` protection, hardened `docker-compose.example.yml`, and the CDP proxy/loopback spike. See [security.md](security.md).
+
 ## Planned
 
-1. Resource limits and hardening guide.
+1. Phase 1b: `/v1` API break-up and concurrency split (not in 1a).
+2. Phase 3: browser-level proxy + `Fetch` guard wired into Chromium contexts, on the spiked design.
 2. First-class recording endpoints (`/v1/browser/recording/*` and MCP tools) on top of `dad-playwright`, so agents do not need the shell API to record.
