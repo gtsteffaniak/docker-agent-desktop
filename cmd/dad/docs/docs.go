@@ -3007,6 +3007,106 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/v1/web/fetch": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Fetches a URL over pure-Go HTTP with SSRF-guarded dialing; escalates to an isolated Chromium context when the page needs JavaScript (render=auto) or on request (render=always). Lease-free in both concurrency modes; requires X-Dad-Token and X-Dad-Caller. Bounded by the category-3 fetch pool (429) and category-2 render pool (503 for render=always, blocked_reason=render-busy for render=auto).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "v1"
+                ],
+                "summary": "Fetch a web page (static, optionally JS-rendered)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent token (or the dad_token cookie)",
+                        "name": "X-Dad-Token",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Caller attribution id (required)",
+                        "name": "X-Dad-Caller",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "URL, format, render mode and size budget",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Fetch result (also for upstream 4xx/challenge pages)",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing caller, invalid URL/format/render/max_chars",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchError"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "403": {
+                        "description": "Blocked non-public destination",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchError"
+                        }
+                    },
+                    "429": {
+                        "description": "Fetch pool full (category 3); Retry-After set",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchError"
+                        }
+                    },
+                    "499": {
+                        "description": "Client cancelled",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchError"
+                        }
+                    },
+                    "502": {
+                        "description": "Static fetch or render failed",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchError"
+                        }
+                    },
+                    "503": {
+                        "description": "Render slots busy (category 2, render=always)",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchError"
+                        }
+                    },
+                    "504": {
+                        "description": "Static fetch or render timed out",
+                        "schema": {
+                            "$ref": "#/definitions/main.webFetchError"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -3864,6 +3964,95 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/main.ShellExecResult"
                     }
+                }
+            }
+        },
+        "main.webFetchError": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "integer",
+                    "example": 3
+                },
+                "error": {
+                    "type": "string",
+                    "example": "http fetch pool full"
+                }
+            }
+        },
+        "main.webFetchRequest": {
+            "type": "object",
+            "properties": {
+                "format": {
+                    "description": "auto|markdown|text|html",
+                    "type": "string",
+                    "example": "auto"
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "example": 10000
+                },
+                "render": {
+                    "description": "auto|never|always",
+                    "type": "string",
+                    "example": "auto"
+                },
+                "url": {
+                    "type": "string",
+                    "example": "https://example.com"
+                }
+            }
+        },
+        "main.webFetchResult": {
+            "type": "object",
+            "properties": {
+                "blocked_reason": {
+                    "type": "string"
+                },
+                "content": {
+                    "type": "string"
+                },
+                "content_hash": {
+                    "type": "string"
+                },
+                "content_length": {
+                    "type": "integer"
+                },
+                "content_type": {
+                    "type": "string"
+                },
+                "fetched_at": {
+                    "type": "string"
+                },
+                "final_url": {
+                    "type": "string"
+                },
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "needs_js": {
+                    "type": "boolean"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "rendered_js": {
+                    "type": "boolean"
+                },
+                "skipped": {
+                    "type": "boolean"
+                },
+                "status_code": {
+                    "type": "integer"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
                 }
             }
         }

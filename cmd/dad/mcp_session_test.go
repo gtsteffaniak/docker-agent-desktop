@@ -78,11 +78,12 @@ func TestMCPSessionRuleEveryMutatingTool(t *testing.T) {
 	}
 }
 
-// mcpReadTools never need a session.
+// mcpReadTools never need a session. web_fetch is lease-free like the
+// reads (it additionally requires X-Dad-Caller; see web_v1_test.go).
 var mcpReadTools = []string{
 	"health_get", "shell_job_get", "shell_jobs_list", "files_list", "files_read",
 	"browser_text", "browser_state", "browser_frame", "display_screenshot", "display_meta", "apps_list",
-	"session_wait",
+	"session_wait", "web_fetch",
 }
 
 // mcpSessionTools manage the lease itself.
