@@ -12,7 +12,7 @@
 
 ## Sessions
 
-The MCP tools enforce the identical session rule as the HTTP API (see [sessions.md](sessions.md)), in-process: every mutating tool takes a `session_id` argument, which must be a live, unpaused session. Reads never require one, but they accept an optional `session_id` (ignored), so a client can pass it uniformly to every tool. In split mode (`DAD_CONCURRENCY=split`) the headless tools (shell, files, browser) do not require `session_id` at all — it is optional and ignored, work is limiter-bounded, and the `X-Dad-Caller` header (when sent) names the caller in events and saturation errors; the GUI tools (display input, apps start/stop) still require a live session.
+The MCP tools enforce the identical session rule as the HTTP API (see [sessions.md](sessions.md)), in-process: every mutating tool takes a `session_id` argument, which must be a live, unpaused session. Reads never require one, but they accept an optional `session_id` (ignored), so a client can pass it uniformly to every tool. In split mode (`DAD_CONCURRENCY=split`) the headless tools (shell, files, browser) do not require `session_id` at all — it is optional and ignored, work is limiter-bounded, and the `X-Dad-Caller` header (when sent) names the caller in events and saturation errors; the GUI tools (display input, apps start/stop) still require a live session. `web_fetch` is the exception in both modes: it never takes a session and instead requires the `X-Dad-Caller` header.
 
 ## Tools (43)
 
@@ -38,6 +38,7 @@ The MCP tools enforce the identical session rule as the HTTP API (see [sessions.
 | `files_delete` | yes | Delete a file or (recursive) directory. |
 | `files_mkdir` | yes | Create a directory. |
 | `files_move` | yes | Rename/move. Never overwrites. |
+| `web_fetch` | no (caller required) | Fetch a public URL and return extracted content (`final_url`, `status_code`, `content`, `links`, `blocked_reason`, …). Args mirror `POST /v1/web/fetch`: `url`, optional `format`/`render`/`max_chars`. Lease-free in both modes; requires the `X-Dad-Caller` header on the MCP request. Saturation/timeout/blocked destinations come back as tool errors naming the status and category. |
 | `browser_start` | yes | Start Chromium. |
 | `browser_stop` | yes | Stop Chromium. |
 | `browser_navigate` | yes | Navigate to a URL. |

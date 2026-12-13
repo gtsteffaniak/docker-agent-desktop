@@ -11,7 +11,7 @@ NAME="dad-e2e-$$"
 DOCKER="${DOCKER:-docker}"
 WORKDIR=$(mktemp -d)
 HOMEVOL="dad-e2e-home-$$"
-trap 'rm -rf "$WORKDIR"; $DOCKER rm -f "$NAME" "$NAME-tier" "$NAME-split" >/dev/null 2>&1 || true; $DOCKER volume rm -f "$HOMEVOL" >/dev/null 2>&1 || true' EXIT
+trap 'rm -rf "$WORKDIR"; $DOCKER rm -f "$NAME" "$NAME-tier" "$NAME-split" "$NAME-web" >/dev/null 2>&1 || true; $DOCKER volume rm -f "$HOMEVOL" >/dev/null 2>&1 || true' EXIT
 
 fail() { echo "FAIL: $*" >&2; $DOCKER logs "$NAME" 2>&1 | tail -n 50 >&2 || true; exit 1; }
 
@@ -271,6 +271,120 @@ curl -s "${H[@]}" -H 'X-Dad-Caller: split-bob' -H 'Content-Type: application/jso
 curl -sf "${H[@]}" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SCID\"}" \
   "$SBASE/v1/session/release" >/dev/null || fail "split: session release"
 $DOCKER rm -f "$NAME-split" >/dev/null
+echo OK
+
+echo "== web fetch (Phase 3): static fetch, SSRF refusals, isolated renders (GUI lease held throughout) =="
+WF=(-H "X-Dad-Token: $TOKEN" -H "X-Dad-Caller: e2e-web" -H 'Content-Type: application/json')
+webfetch() { curl -s "${WF[@]}" -d "{\"url\":\"$1\",\"render\":\"${2:-never}\"}" "$BASE/v1/web/fetch"; }
+# Static fetch of a public page, token+caller only (the GUI lease SID acquired
+# above is deliberately NOT sent: the endpoint is lease-free in legacy mode).
+webfetch "https://example.com/" >"$WORKDIR/wf-static.json" || fail "web fetch static example.com"
+grep -q '"rendered_js":false' "$WORKDIR/wf-static.json" || fail "static fetch should not render"
+grep -q 'Example Domain' "$WORKDIR/wf-static.json" || fail "static fetch content missing"
+# Missing caller → 400.
+code=$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/"}' "$BASE/v1/web/fetch")
+[[ "$code" == 400 ]] || fail "web fetch without X-Dad-Caller returned $code, want 400"
+# Private/loopback/metadata targets are refused with a clear 403.
+for u in "http://127.0.0.1:8080/" "http://127.0.0.1:9222/json/version" "http://127.0.0.1:8081/" \
+         "http://169.254.169.254/latest/meta-data/" "http://[::1]:8080/"; do
+  code=$(curl -s -o "$WORKDIR/wf-block.json" -w '%{http_code}' "${WF[@]}" -d "{\"url\":\"$u\"}" "$BASE/v1/web/fetch")
+  [[ "$code" == 403 ]] || fail "web fetch $u returned $code, want 403: $(cat "$WORKDIR/wf-block.json")"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' "${WF[@]}" -d '{"url":"file:///etc/passwd"}' "$BASE/v1/web/fetch")
+[[ "$code" == 400 ]] || fail "web fetch file:// returned $code, want 400"
+# Redirect/rebinding fixture: the container's own hostname resolves (via its
+# /etc/hosts entry, present at dad's start) to a private address while serving
+# a redirect to the metadata IP. The dial guard judges the resolved
+# addresses and refuses before dialing. (Hop-by-hop redirect revalidation
+# against a private second hop is unit-tested in TestGuardedClientRedirectCheck
+# and cdp.ValidatePublicURL tests; a public first hop cannot be faked locally.)
+cat >"$WORKDIR/redir.js" <<'JS'
+const http = require('http');
+http.createServer((req, res) => {
+  res.writeHead(302, { Location: 'http://169.254.169.254/latest/meta-data/' });
+  res.end();
+}).listen(18080, '0.0.0.0');
+JS
+$DOCKER cp "$WORKDIR/redir.js" "$NAME:/tmp/redir.js" >/dev/null
+$DOCKER exec -d "$NAME" node /tmp/redir.js
+sleep 1
+chost=$($DOCKER exec "$NAME" hostname)
+code=$(curl -s -o "$WORKDIR/wf-redir.json" -w '%{http_code}' "${WF[@]}" -d "{\"url\":\"http://$chost:18080/\"}" "$BASE/v1/web/fetch")
+[[ "$code" == 403 ]] || fail "web fetch private-resolving fixture returned $code, want 403: $(cat "$WORKDIR/wf-redir.json")"
+# Render path: isolated context, visible page untouched, no leftover targets.
+page_targets() {
+  $DOCKER exec "$NAME" sh -c 'curl -s http://127.0.0.1:9222/json/list' |
+    python3 -I -c 'import json,sys; print(sum(1 for t in json.load(sys.stdin) if t.get("type")=="page"))'
+}
+webfetch "https://example.com/" always >"$WORKDIR/wf-render.json" || fail "web fetch render example.com"
+grep -q '"rendered_js":true' "$WORKDIR/wf-render.json" || fail "render=always did not render"
+grep -q 'Example Domain' "$WORKDIR/wf-render.json" || fail "rendered content missing"
+[[ "$(page_targets)" == 1 ]] || fail "render left extra page targets: $(page_targets)"
+# Rendering a private target fails in the render phase too.
+code=$(curl -s -o /dev/null -w '%{http_code}' "${WF[@]}" -d '{"url":"http://127.0.0.1:8080/","render":"always"}' "$BASE/v1/web/fetch")
+[[ "$code" == 403 ]] || fail "render private target returned $code, want 403"
+# Sequential renders leave no extra contexts.
+for _ in 1 2 3; do
+  webfetch "https://example.com/" always >"$WORKDIR/wf-render.json" || fail "sequential render"
+done
+[[ "$(page_targets)" == 1 ]] || fail "sequential renders leaked contexts: $(page_targets)"
+# Client cancel disposes the render context promptly.
+curl -s -m 0.3 "${WF[@]}" -d '{"url":"https://en.wikipedia.org/wiki/Internet","render":"always"}' "$BASE/v1/web/fetch" >/dev/null 2>&1 || true
+for _ in $(seq 1 50); do
+  [[ "$(page_targets)" == 1 ]] && break
+  sleep 0.1
+done
+[[ "$(page_targets)" == 1 ]] || fail "cancelled render context was not disposed promptly: $(page_targets) targets"
+# Parallel burst respects the category-2 cap (visible page + 2 renders max)
+# and every caller eventually succeeds via the queue.
+pids=()
+for i in 1 2 3 4 5 6; do
+  (webfetch "https://example.com/" always >"$WORKDIR/wf-burst-$i.json") &
+  pids+=($!)
+done
+maxtargets=1
+running=1
+while [[ $running == 1 ]]; do
+  running=0
+  for p in "${pids[@]}"; do
+    kill -0 "$p" 2>/dev/null && running=1
+  done
+  [[ $running == 1 ]] || break
+  n=$(page_targets)
+  [[ "$n" -gt "$maxtargets" ]] && maxtargets="$n"
+  sleep 0.1
+done
+wait "${pids[@]}" || fail "parallel burst render failed"
+[[ "$maxtargets" -le 3 ]] || fail "category-2 cap exceeded during burst: $maxtargets page targets"
+[[ "$(page_targets)" == 1 ]] || fail "burst left extra contexts: $(page_targets)"
+# The audit log carries the caller attribution.
+$DOCKER logs "$NAME" 2>&1 | grep -q 'web.fetch.*caller=e2e-web' || fail "audit log missing web.fetch caller line"
+echo OK
+
+echo "== web fetch saturation (split, browser cap 1 held by the visible page) =="
+$DOCKER run -d --name "$NAME-web" --cap-add=NET_ADMIN -p 127.0.0.1::8080 \
+  -e DAD_TOKEN="$TOKEN" -e DAD_CONCURRENCY=split -e DAD_BROWSER_START=boot \
+  -e DAD_BROWSER_CONTEXT_MAX=1 -e DAD_WEB_RENDER_QUEUE_MS=300 "$IMAGE" >/dev/null
+webport=$($DOCKER port "$NAME-web" 8080 | head -n 1 | awk -F: '{print $NF}')
+[[ -n "$webport" ]] || fail "web container: could not determine published port"
+WB="http://127.0.0.1:${webport}"
+for _ in $(seq 1 100); do
+  curl -sf "$WB/healthz" >/dev/null && break
+  sleep 0.1
+done
+curl -sf "$WB/healthz" >/dev/null || fail "web container healthz never answered"
+# The visible page's supervisor holds the only browser slot.
+for _ in $(seq 1 50); do
+  curl -sf "${H[@]}" "$WB/v1/concurrency" | grep -q '"category":"browser","limit":1,"in_use":1' && break
+  sleep 0.2
+done
+code=$(curl -s -o "$WORKDIR/wf-busy.json" -w '%{http_code}' "${WF[@]}" \
+  -d '{"url":"https://example.com/","render":"always"}' "$WB/v1/web/fetch")
+[[ "$code" == 503 ]] || fail "render=always over cap returned $code, want 503: $(cat "$WORKDIR/wf-busy.json")"
+grep -q '"category":2' "$WORKDIR/wf-busy.json" || fail "503 body missing category 2: $(cat "$WORKDIR/wf-busy.json")"
+grep -q 'render slots busy' "$WORKDIR/wf-busy.json" || fail "503 body missing render-busy message"
+$DOCKER rm -f "$NAME-web" >/dev/null
 echo OK
 
 echo "== rootless package tier: dad-apt installs as uid 1000 into a home volume, and it persists =="

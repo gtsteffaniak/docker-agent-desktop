@@ -658,7 +658,7 @@ EXPECTED_TOOLS = {
     "session_wait", "session_takeover",
     "session_get", "session_events", "health_get", "shell_exec", "shell_job_get", "shell_job_kill",
     "shell_jobs_list", "files_list", "files_read", "files_write", "files_delete", "files_mkdir",
-    "files_move", "browser_start", "browser_stop", "browser_navigate", "browser_evaluate", "browser_act",
+    "files_move", "web_fetch", "browser_start", "browser_stop", "browser_navigate", "browser_evaluate", "browser_act",
     "browser_text", "browser_state", "browser_back", "browser_forward", "browser_reload", "browser_input",
     "browser_size", "browser_frame", "display_screenshot", "display_click", "display_type", "display_key",
     "display_scroll", "display_drag", "display_meta", "apps_list", "apps_start", "apps_stop",
@@ -680,7 +680,7 @@ def test_mcp():
 
     code, out = mcp({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     names = {t["name"] for t in out["result"]["tools"]}
-    check(len(out["result"]["tools"]) == 43 and names == EXPECTED_TOOLS,
+    check(len(out["result"]["tools"]) == 44 and names == EXPECTED_TOOLS,
           f"tools/list: {len(names)} tools; missing {EXPECTED_TOOLS - names}, extra {names - EXPECTED_TOOLS}")
 
     # Session rule: mutating tools refuse without a live session.

@@ -11,6 +11,7 @@ A containerized desktop environment designed for agentic workflows. Native GTK a
 | Desktop | A web desktop with a floating dock, rounded window frames and a gradient wallpaper. GTK 3 apps and the browser run inside it |
 | Customization | Apps from `apps.d` files (`port` for GTK apps) and the desktop CSS |
 | Browser | Headless Chromium, with frames streamed over CDP |
+| Web fetch | `POST /v1/web/fetch`: SSRF-guarded pure-Go fetch with optional isolated Chromium rendering, lease-free, caller-attributed |
 | Playwright | `dad-playwright` attaches to that same Chromium over CDP to drive it, record actions and a trace into `~/recordings`, and replay recordings |
 | Input | Pointer clicks and text typed through the API |
 | Portal | The desktop in any browser at `/desktop/` |
