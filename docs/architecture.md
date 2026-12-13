@@ -31,6 +31,7 @@ Every window is drawn by the web desktop. A GTK app renders into its own `broadw
 | `internal/apps` | Parses the `apps.d` registry: id, name, icon, order, port and exec. |
 | `internal/broadway` | Broadway protocol client. Used for the display screenshot and input endpoints. |
 | `internal/cdp` | DevTools client for the Chromium screencast (started on the first viewer, stopped after the last), on-demand screenshots, navigation state, history and input. Also the Fetch-layer egress classifier spiked for Phase 3 (`fetchguard.go`). |
+| `internal/concurrency` | Phase 1b limiter categories (browser contexts, reserved web fetch, file reads, shell exec, background jobs): FIFO queueing semaphores with per-category timeouts and `X-Dad-Caller` holder attribution. Enforced only in split mode (`cmd/dad/concurrency.go`); the GUI session lease stays in `cmd/dad/session.go`. |
 | `internal/egress` | Builds and applies the nftables OUTPUT ruleset (`DAD_EGRESS`), fail-closed. `dad egress apply|print` is run by the root entrypoint phase, before the privilege drop. |
 | `dad-playwright` (`docker/rootfs/usr/local/lib/dad-playwright`) | Node CLI on `playwright-core`. Attaches to the running Chromium over CDP to drive it, record actions and a trace into `~/recordings`, and replay recordings (see [playwright.md](playwright.md)). |
 | `dad-apt` (`docker/rootfs/usr/local/bin/dad-apt`) | Rootless package tier: unpacks Debian packages under `/home/bot` and runs them under PRoot (see [image.md](image.md#installing-software-without-root-dad-apt)). |

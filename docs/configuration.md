@@ -16,6 +16,13 @@ Set these as environment variables on `docker run` or in `make dev`.
 | `DAD_EGRESS_ALLOW` | unset | Comma-separated CIDRs/IPs excepted from the egress drops (for example a LAN subnet or a Tailscale CGNAT CIDR). Hostnames are rejected. |
 | `DAD_CHILD_OOM_SCORE_ADJ` | `400` | Amount added to every spawned child process's `oom_score_adj` so the kernel OOM killer reaps runaway shells/tabs before `dad`. `0` disables. |
 | `DAD_BROWSER_IDLE_MINUTES` | `30` | Stop Chromium after this many minutes with no command or input from a client. The next navigation starts it again. `0` disables the idle stop. |
+| `DAD_CONCURRENCY` | `legacy` | Concurrency mode: `legacy` (one exclusive session lease gates every mutating route) or `split` (headless categories run lease-free under limiters; only GUI input/control needs the lease). See [Concurrency](#concurrency-dad_concurrency). |
+| `DAD_BROWSER_CONTEXT_MAX` | `2` | Chromium contexts allowed at once (the visible page plus headless renders). Split mode only. |
+| `DAD_FETCH_MAX` | `8` | Reserved pure-Go web-fetch slots for Phase 3's `/v1/web/fetch`. No endpoint uses them yet. |
+| `DAD_FILE_READ_MAX` | `16` | Concurrent fast file reads (list/read). Split mode only. |
+| `DAD_SHELL_MAX` | `6` | Concurrent foreground shell executions. Split mode only. |
+| `DAD_SHELL_BG_MAX` | `8` | Concurrent background shell jobs; excess fails fast. Split mode only. |
+| `DAD_CONCURRENCY_QUEUE_MS` | unset | Queue-wait override (ms) applied to every category when its slot is busy. Unset keeps the per-category defaults (browser 20 s, shell 15 s, file reads/fetch 10 s, background jobs never queue). |
 | `DAD_AUTOSTART_APPS` | `0` | `1` starts every GTK app at boot. Otherwise each app starts when its window opens. |
 | `DAD_IMAGE` | `docker-agent-desktop:dev` | Image the e2e and budget scripts test. |
 | `BUDGET_BOOT_SECONDS` | `3` | Ceiling for `MEASURED budget_boot_to_healthy_seconds` in `scripts/budgets.sh` (integer). Also logs `budget_boot_docker_run_seconds` and `budget_boot_healthz_wait_seconds`. |
@@ -70,6 +77,56 @@ Chromium overwrites the score with its own per-process-type values during startu
 sit at +300, utilities +200, measured on Chromium 156), so dad re-applies the raise to the
 browser process once its startup settles.
 
+## Concurrency (`DAD_CONCURRENCY`)
+
+`legacy` (default) is the original contract: one exclusive session lease gates every mutating
+route, so passive desktop viewing, shell work and file work all contend for the same lease.
+`split` replaces that with four limiter categories plus the GUI lease, so headless work never
+waits on a human watching the desktop (and vice versa):
+
+| Category | Bound | Lease in split mode | Notes |
+|----------|-------|---------------------|-------|
+| GUI session | max 1 (the lease itself) | **required** | Display input (`/v1/display/*`) and app start/stop only. Real input/control. |
+| Browser contexts | `DAD_BROWSER_CONTEXT_MAX` (2) | none | The Chromium supervisor owns one slot for its lifetime; headless JS renders will share the budget. Queues 20 s, then `429`. |
+| Web fetch | `DAD_FETCH_MAX` (8) | none | Reserved for Phase 3's `/v1/web/fetch` (pure-Go HTTP, lease-free). The limiter exists; no endpoint yet. |
+| File reads | `DAD_FILE_READ_MAX` (16) | none | `GET /v1/files/list|read` and the MCP equivalents. Queues 10 s, then `429`. |
+| Shell exec | `DAD_SHELL_MAX` (6) | none | Foreground `POST /v1/shell/exec`. Queues 15 s, then `429`. |
+| Background jobs | `DAD_SHELL_BG_MAX` (8) | none | `background: true` jobs. Never queue: `429` immediately when full. |
+
+File writes, browser mutations and shell/job-kill are lease-free in split mode (bounded by the
+categories above where applicable); in legacy mode they require the lease exactly as before.
+
+Measured in the dad image (Chromium 156, cgroup `anon` bytes for the whole container, realistic
+pages — Wikipedia articles — settled 4 s; `Pss` is not readable in-container for non-dumpable
+Chromium processes, so anon is the honest private-memory figure): blank page ≈ 229 MiB,
+1 context ≈ 373 MiB, 2 contexts ≈ 456 MiB, 3 contexts ≈ 648 MiB (closing back to 2 returns to
+≈ 458 MiB). Marginal cost per added context is roughly 80–190 MiB anon (≈ 330–440 MiB summed
+RSS, which double-counts shared pages). **Default stays 2**: visible page + one headless render
+covers the realistic overlap, and the queued third context degrades to a named `429` instead of
+risking cgroup OOM. Raise `DAD_BROWSER_CONTEXT_MAX=3` (still fits the example compose `mem_limit`
+of 2g) if your workload genuinely renders three pages at once.
+
+A table-driven contract test (`TestRouteMatrixCoversEveryRoute`) pins every route's category;
+adding a route without classifying it fails the build.
+
+**Why legacy is still the default:** split changes the authorisation surface for mutating
+routes — existing clients (the web desktop, quantum-bots) were built on "mutating ⇒ lease", and
+their session handling (lazy acquire, keepalive, 409 retry-under-fresh-session) is battle-tested
+against it. Split ships opt-in so it can soak before becoming the default; flipping is a
+one-env rollback either way. The `/v1` shapes are identical in both modes (additive only:
+`429` limiter errors, the `concurrency` field on `/v1/meta`, `GET /v1/concurrency`).
+
+**Caller attribution:** any client may send `X-Dad-Caller: <id>`. It is logged on the request
+line, recorded as the holder name for limiter slots and activity events, and named in errors —
+lease conflicts read `session held by alice (requested by caller=bob)`, saturation reads
+`browser contexts saturated: 2/2 held by caller=alice since 15:04:05; requested by caller=carol`.
+`GET /v1/concurrency` (auth) reports mode, whether split is enforced, GUI lease state, and each
+category's limit/in-use/queue/holders.
+
+The web desktop follows the mode from `/v1/meta`: in both modes, merely opening the browser
+window is passive viewing and takes **no** lease. Legacy binds the lease lazily on the first
+input/command over the socket; split never leases for the browser.
+
 ## Apps
 
 | Variable | Default | Purpose |
@@ -87,7 +144,7 @@ Each `apps.d` entry sets `id`, `name`, `exec`, `icon`, `order` and `port`. See [
 | `DAD_LOG_JSON` | `0` | `1` writes JSON lines. |
 | `DAD_LOG_NO_COLOR` | `0` | `1` disables colour in text output. |
 
-Request logs record method, path, status and duration. Headers, query strings and cookies are never logged, so tokens stay out of the log.
+Request logs record method, path, status, duration and the optional `X-Dad-Caller` attribution id. Tokens, other headers, query strings and cookies are never logged.
 
 ## Renamed from docker-computer
 

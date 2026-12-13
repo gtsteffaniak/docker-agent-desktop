@@ -12,7 +12,7 @@
 
 ## Sessions
 
-The MCP tools enforce the identical session rule as the HTTP API (see [sessions.md](sessions.md)), in-process: every mutating tool takes a `session_id` argument, which must be a live, unpaused session. Reads never require one, but they accept an optional `session_id` (ignored), so a client can pass it uniformly to every tool.
+The MCP tools enforce the identical session rule as the HTTP API (see [sessions.md](sessions.md)), in-process: every mutating tool takes a `session_id` argument, which must be a live, unpaused session. Reads never require one, but they accept an optional `session_id` (ignored), so a client can pass it uniformly to every tool. In split mode (`DAD_CONCURRENCY=split`) the headless tools (shell, files, browser) do not require `session_id` at all — it is optional and ignored, work is limiter-bounded, and the `X-Dad-Caller` header (when sent) names the caller in events and saturation errors; the GUI tools (display input, apps start/stop) still require a live session.
 
 ## Tools (43)
 

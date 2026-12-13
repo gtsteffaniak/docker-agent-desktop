@@ -2,6 +2,8 @@
 
 At most one live session may drive the computer at a time. This is the contract the agent side (any HTTP or MCP client) implements against. The session is a lease on the whole computer, not on one app: while an agent holds it, the user can still watch — and take over from — the desktop, but no second agent can drive it.
 
+> **Split mode (`DAD_CONCURRENCY=split`, Phase 1b):** the lease still exists and still gates the GUI category — display input and app start/stop — in both modes. What changes in split mode is that headless work (browser, files, shell) no longer needs the lease at all: it is bounded by limiter categories instead (see [configuration.md](configuration.md#concurrency-dad_concurrency) and the split-mode section below). Everything on this page about acquiring/keeping/releasing the lease is unchanged; only *which routes demand it* differs. Legacy mode remains the default.
+
 ## Acquiring
 
 ```
@@ -33,11 +35,23 @@ Extends the lease by its TTL and returns the updated session. The holder is expe
 
 Mutating `/v1` endpoints require the `X-Dad-Session` header with the live session's id. Reads never do. A call with no session, a wrong session, or a paused session gets `409` with the same holder body as acquire. The MCP tools enforce the identical rule in-process via their `session_id` argument (see [mcp.md](mcp.md)).
 
-The web desktop is a client like any other: it holds one `user` session (`holder.name: "desktop"`, 5 min lease, 30 s keepalive, released on page hide) for its mutations (app start, browser control). While an agent holds the lease the desktop keeps working read-only — frames and state still flow — and its mutations are refused with the holder named.
+The web desktop is a client like any other: it holds one `user` session (`holder.name: "desktop"`, 5 min lease, 30 s keepalive, released on page hide) for its mutations (app start, browser control in legacy mode). While an agent holds the lease the desktop keeps working read-only — frames and state still flow — and its mutations are refused with the holder named. Either way, merely opening the browser window is passive viewing and takes **no** lease: in legacy mode the desktop binds its session to the browser socket lazily on the first input/command; in split mode browser viewing/control never leases.
 
 ## Browser stream
 
 The live browser socket (`GET /v1/browser/stream`, see [api.md](api.md)) cannot carry the `X-Dad-Session` header, so the session travels as `?session=<id>` at connect, or a `{"type":"session","session_id":"..."}` message that (re)binds the socket mid-connection. Frames and state flow without a session (reads); every control message is refused while no live, unpaused session is bound. The gate re-checks the bound session against the live lease on every message, so expiry, release, pause and takeover take effect mid-connection.
+
+## Split mode: what the lease gates
+
+With `DAD_CONCURRENCY=split` the lease gates only the GUI category:
+
+- **Needs the lease (both modes):** `POST /v1/display/click|type|key|scroll|drag`, `POST /v1/apps/start|stop`, and the matching MCP tools. Real input/control of the shared screen stays single-driver.
+- **Lease-free in split (lease-gated in legacy):** shell exec and job kill, file writes, and every browser mutation. These are bounded by limiter categories instead — browser contexts (default 2), file reads (16), foreground shell (6), background jobs (8, fail-fast) — with FIFO queueing and a `429` naming the current holders when saturated. See [configuration.md](configuration.md#concurrency-dad_concurrency).
+- **Passive viewing needs nothing in either mode that matters:** the desktop connects to the browser stream bare; frames and state flow. In legacy mode control messages additionally require a bound live session (above); in split mode they ride the browser limiter with no lease check.
+
+The MCP headless tools mirror this: in split mode their `session_id` argument is optional (ignored), and events are attributed to the `X-Dad-Caller` when sent. GUI tools still require a live session by id.
+
+Attribution applies in both modes: send `X-Dad-Caller: <id>` and lease conflicts name you (`session held by alice (requested by caller=bob)`), limiter saturation names holders and requester, requests are logged with the caller, and split-mode headless events carry the caller as actor. The `409` JSON shape (`error`/`holder`/`expires_at`/`paused`) is unchanged.
 
 ## Pause and resume
 
