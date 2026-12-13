@@ -2,7 +2,7 @@
 
 A containerized desktop environment designed for agentic workflows. Native GTK apps and a Chromium browser that agents drive, record and replay with Playwright. A small Go agent, `dad` (short for docker-agent-desktop), exposes an HTTP API for apps, input, screenshots and browser frames. Viewable from a lightweight browser.
 
-[Documentation](docs/) · [API](docs/api.md) · [Configuration](docs/configuration.md) · [Desktop](docs/desktop.md) · [Image](docs/image.md) · [Playwright](docs/playwright.md) · [Portal](docs/portal.md) · [Sessions](docs/sessions.md) · [MCP](docs/mcp.md) · [Development](docs/development.md)
+[Documentation](docs/) · [API](docs/api.md) · [Configuration](docs/configuration.md) · [Security](docs/security.md) · [Desktop](docs/desktop.md) · [Image](docs/image.md) · [Playwright](docs/playwright.md) · [Portal](docs/portal.md) · [Sessions](docs/sessions.md) · [MCP](docs/mcp.md) · [Development](docs/development.md)
 
 ## Features
 
@@ -15,7 +15,7 @@ A containerized desktop environment designed for agentic workflows. Native GTK a
 | Input | Pointer clicks and text typed through the API |
 | Portal | The desktop in any browser at `/desktop/` |
 | Agent | Versioned HTTP API, token auth, request and lifecycle logs |
-| Image | Debian trixie-slim, runs as uid 1000, tini as PID 1 |
+| Image | Debian trixie-slim; root entrypoint installs the egress firewall, then drops to uid 1000; tini as PID 1 |
 
 ## Quick start
 
@@ -36,7 +36,7 @@ Press Ctrl-C to stop. Run `make help` for every target.
 For a production-style run, set your own token and publish the port as you need:
 
 ```bash
-docker run --rm -p 8080:8080 -e DAD_TOKEN=change-me docker-agent-desktop:dev
+docker run --rm --cap-add=NET_ADMIN -p 8080:8080 -e DAD_TOKEN=change-me docker-agent-desktop:dev
 ```
 
 The container refuses to start without `DAD_TOKEN`.
@@ -46,7 +46,8 @@ The container refuses to start without `DAD_TOKEN`.
 | Page | Covers |
 |------|--------|
 | [API](docs/api.md) | Endpoints, authentication, examples |
-| [Configuration](docs/configuration.md) | Environment variables, logging |
+| [Configuration](docs/configuration.md) | Environment variables, logging, egress firewall |
+| [Security](docs/security.md) | Egress model, privilege drop, CDP proxy spike results |
 | [Desktop](docs/desktop.md) | Windows, dock, browser window, keyboard |
 | [Playwright](docs/playwright.md) | Driving, recording and replaying the live browser |
 | [Image](docs/image.md) | Stages, build arguments, base image, installing software |
