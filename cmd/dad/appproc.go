@@ -61,6 +61,7 @@ func (a *Agent) ensureDisplay(port int) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	a.protectChildOOM(cmd.Process.Pid)
 	appProcs.displays[port] = cmd
 	go func() {
 		err := cmd.Wait()
@@ -117,6 +118,7 @@ func (a *Agent) startApp(app apps.App) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	a.protectChildOOM(cmd.Process.Pid)
 	appProcs.apps[app.ID] = cmd
 	a.log.Info("app started", "app", app.ID, "pid", cmd.Process.Pid)
 	go func(id string, c *exec.Cmd) {

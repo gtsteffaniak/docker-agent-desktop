@@ -82,6 +82,15 @@ type Agent struct {
 // @name X-Dad-Token
 // @description Agent token, set from DAD_TOKEN. The dad_token portal cookie is accepted as an alternative.
 func main() {
+	// Boot-time egress setup runs as the root entrypoint phase, before any
+	// serving and before the privilege drop. See egress.go.
+	if len(os.Args) > 1 && os.Args[1] == "egress" {
+		if err := runEgressCommand(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "dad egress:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	token := tokenFromEnv(os.Getenv)
 	if token == "" {
 		fmt.Fprintln(os.Stderr, "DAD_TOKEN is required")
@@ -438,12 +447,26 @@ func (a *Agent) ensureBrowser(ctx context.Context) (*cdp.Screencast, error) {
 	return nil, errors.New("chromium did not start")
 }
 
-func (a *Agent) startChromiumOnce(ctx context.Context) error {
-	args := []string{
+// chromiumLaunchArgs are the flags Chromium is started with. --disable-quic
+// and the WebRTC policy flag stop the browser from opening direct UDP paths
+// (HTTP/3 and ICE) that would bypass both the nftables egress rules for private
+// destinations and any future CDP-level proxy: with QUIC off, pages fall
+// back to TCP; with disable_non_proxied_udp, ICE can only gather candidates
+// through a proxy, so local addresses cannot leak into SDP offers. The
+// trade-off is that WebRTC media itself cannot flow until a UDP-relaying
+// proxy exists (Phase 3); page loads, screencast and input are unaffected.
+func chromiumLaunchArgs() []string {
+	return []string{
 		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+		"--disable-quic",
+		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 		"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222",
 		"about:blank",
 	}
+}
+
+func (a *Agent) startChromiumOnce(ctx context.Context) error {
+	args := chromiumLaunchArgs()
 	chrome := "chromium"
 	if _, err := exec.LookPath(chrome); err != nil {
 		chrome = "/usr/bin/chromium"
@@ -456,6 +479,13 @@ func (a *Agent) startChromiumOnce(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	// Raise the browser process's oom_score_adj so dad wins an OOM race
+	// against it. Chromium sets its own per-process-type scores during
+	// startup (measured on Debian Chromium 156: browser 0, zygote 0,
+	// utility 200, renderer 300), which overwrites this first write, so it
+	// is applied again once the screencast attaches below and startup has
+	// settled. Renderers keep Chromium's own elevated scores either way.
+	a.protectChildOOM(cmd.Process.Pid)
 	a.log.Info("chromium started", "pid", cmd.Process.Pid)
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
@@ -471,6 +501,9 @@ func (a *Agent) startChromiumOnce(ctx context.Context) error {
 				a.openHome(ctx, sc)
 				a.mu.Unlock()
 				a.log.Info("screencast attached")
+				// Startup settled (see the note at spawn): re-raise now
+				// that Chromium's own score writes are done.
+				a.protectChildOOM(cmd.Process.Pid)
 				select {
 				case <-sc.Done():
 				case <-exited:
