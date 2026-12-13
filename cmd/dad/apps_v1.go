@@ -10,8 +10,8 @@ import (
 // session-gated.
 func (a *Agent) registerAppsV1Routes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
 	a.handle(mux, "GET /v1/apps", auth(a.handleAppsV1))
-	a.handle(mux, "POST /v1/apps/start", auth(a.requireSession(a.handleAppStartV1)))
-	a.handle(mux, "POST /v1/apps/stop", auth(a.requireSession(a.handleAppStopV1)))
+	a.handle(mux, "POST /v1/apps/start", auth(a.gate(gateGUISession, a.handleAppStartV1)))
+	a.handle(mux, "POST /v1/apps/stop", auth(a.gate(gateGUISession, a.handleAppStopV1)))
 }
 
 // appV1 is one registry app as the /v1 API reports it. Exec is deliberately not exposed.

@@ -4,6 +4,15 @@ This page describes the container's egress defences as of Phase 1a, and the
 CDP spike that proves the browser layer planned for Phase 3. Configuration
 reference: [configuration.md](configuration.md#egress-firewall-dad_egress).
 
+Phase 1b's concurrency split (`DAD_CONCURRENCY=split`) changes who may call
+mutating routes concurrently, but not the egress/privilege model: the
+nftables ruleset, the root→`bot` privilege drop and `oom_score_adj` child
+protection are untouched, and every category still runs unprivileged inside
+the same network namespace. The one security-adjacent behaviour change is
+deliberate: passive desktop viewing no longer takes the exclusive GUI lease,
+so watching the desktop cannot lock out (or be used to lock out) headless
+work — real input/control still requires the lease in both modes.
+
 ## Egress model (Phase 1a, shipped)
 
 Three layers, each fail-closed or default-deny where it can be:

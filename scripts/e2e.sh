@@ -11,7 +11,7 @@ NAME="dad-e2e-$$"
 DOCKER="${DOCKER:-docker}"
 WORKDIR=$(mktemp -d)
 HOMEVOL="dad-e2e-home-$$"
-trap 'rm -rf "$WORKDIR"; $DOCKER rm -f "$NAME" "$NAME-tier" >/dev/null 2>&1 || true; $DOCKER volume rm -f "$HOMEVOL" >/dev/null 2>&1 || true' EXIT
+trap 'rm -rf "$WORKDIR"; $DOCKER rm -f "$NAME" "$NAME-tier" "$NAME-split" >/dev/null 2>&1 || true; $DOCKER volume rm -f "$HOMEVOL" >/dev/null 2>&1 || true' EXIT
 
 fail() { echo "FAIL: $*" >&2; $DOCKER logs "$NAME" 2>&1 | tail -n 50 >&2 || true; exit 1; }
 
@@ -239,6 +239,39 @@ echo OK
 
 echo "== v1 api and MCP (real Chromium + broadwayd) =="
 python3 -I "$(dirname "$0")/e2e_v1.py" "$BASE" "$TOKEN" "$NAME" "$DOCKER" || fail "v1/MCP e2e"
+
+echo "== split concurrency mode (DAD_CONCURRENCY=split): headless lease-free, GUI still leased =="
+$DOCKER run -d --name "$NAME-split" --cap-add=NET_ADMIN -p 127.0.0.1::8080 \
+  -e DAD_TOKEN="$TOKEN" -e DAD_CONCURRENCY=split -e DAD_BROWSER_START=off "$IMAGE" >/dev/null
+splitport=$($DOCKER port "$NAME-split" 8080 | head -n 1 | awk -F: '{print $NF}')
+[[ -n "$splitport" ]] || fail "split container: could not determine published port"
+SBASE="http://127.0.0.1:${splitport}"
+for _ in $(seq 1 100); do
+  curl -sf "$SBASE/healthz" >/dev/null && break
+  sleep 0.1
+done
+curl -sf "$SBASE/healthz" >/dev/null || fail "split container healthz never answered"
+curl -sf "${H[@]}" "$SBASE/v1/concurrency" -o "$WORKDIR/conc.json" || fail "split: GET /v1/concurrency"
+grep -q '"mode":"split"' "$WORKDIR/conc.json" || fail "split: concurrency status does not report split mode"
+grep -q '"enforced":true' "$WORKDIR/conc.json" || fail "split: limiters not enforced in status"
+# Headless shell works with the token alone, while nobody holds the GUI lease.
+curl -sf "${H[@]}" -H 'Content-Type: application/json' -d '{"command":"echo split-shell-ok"}' \
+  "$SBASE/v1/shell/exec" | grep -q 'split-shell-ok' || fail "split: shell exec without a session failed"
+# GUI input still requires the lease.
+code=$(curl -s -o "$WORKDIR/gui.out" -w '%{http_code}' "${H[@]}" -H 'Content-Type: application/json' \
+  -d '{"x":1,"y":2}' "$SBASE/v1/display/click")
+[[ "$code" == 409 ]] || fail "split: display click without a session returned $code, want 409"
+# Caller attribution: the 409 names the requester.
+SCID=$(curl -sf "${H[@]}" -H 'Content-Type: application/json' \
+  -d '{"holder":{"kind":"agent","name":"split-alice"}}' "$SBASE/v1/session/acquire" \
+  | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -s "${H[@]}" -H 'X-Dad-Caller: split-bob' -H 'Content-Type: application/json' \
+  -d '{"x":1,"y":2}' "$SBASE/v1/display/click" | grep -q 'requested by caller=split-bob' \
+  || fail "split: 409 does not name the requesting caller"
+curl -sf "${H[@]}" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SCID\"}" \
+  "$SBASE/v1/session/release" >/dev/null || fail "split: session release"
+$DOCKER rm -f "$NAME-split" >/dev/null
+echo OK
 
 echo "== rootless package tier: dad-apt installs as uid 1000 into a home volume, and it persists =="
 # tier_run: a fresh container (the real entrypoint and agent) with the home volume mounted, then a

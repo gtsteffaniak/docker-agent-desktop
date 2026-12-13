@@ -25,6 +25,7 @@ import (
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/background"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/broadway"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/cdp"
+	"github.com/gtsteffaniak/docker-agent-desktop/internal/concurrency"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/logging"
 )
 
@@ -62,6 +63,16 @@ type Agent struct {
 	// order. The OpenAPI contract test asserts the generated spec covers
 	// exactly these routes.
 	routes []string
+	// mounts records the portal/desktop mounts registered directly on the
+	// mux (see portal.go). They are deliberately outside the OpenAPI spec;
+	// the route-matrix test accounts for them separately.
+	mounts []string
+	// concMode and conc are the Phase 1b concurrency split configuration:
+	// the mode (legacy unless DAD_CONCURRENCY=split) and the category
+	// limiter manager. conc may be nil on test Agents; helpers treat that
+	// as legacy.
+	concMode concurrency.Mode
+	conc     *concurrency.Manager
 }
 
 // Docker Agent Desktop API.
@@ -139,7 +150,7 @@ func (a *Agent) handleHealthz(w http.ResponseWriter, _ *http.Request) { w.WriteH
 // @Success 200 {object} apiVersionResponse "API version"
 // @Router /v1/meta [get]
 func (a *Agent) handleAPIMeta(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, apiVersionResponse{APIVersion: "1"})
+	writeJSON(w, apiVersionResponse{APIVersion: "1", Concurrency: a.concurrencyMode().String()})
 }
 
 // handle registers one API route and records its pattern, so the OpenAPI
@@ -162,11 +173,15 @@ func run(token string, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("DAD_BACKGROUND: %w", err)
 	}
+	concMode, concMgr, err := parseConcurrencyConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
 	client := broadway.NewClient(broadway.Config{HostPort: host, Width: w, Height: h, Backdrop: bg}, log)
 	go func() { _ = client.Run(ctx) }()
 	defer client.Close()
 
-	a := &Agent{token: token, log: log, broadway: client, bg: bg, root: ctx, startedAt: time.Now()}
+	a := &Agent{token: token, log: log, broadway: client, bg: bg, root: ctx, startedAt: time.Now(), concMode: concMode, conc: concMgr}
 	go a.watchBrowserIdle(ctx)
 	go a.maybeStartChromium(ctx)
 	go a.autostartApps()
@@ -224,7 +239,10 @@ func (a *Agent) auth(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		next(w, r)
+		// Carry the optional X-Dad-Caller attribution into the request
+		// context so handlers, limiters and MCP tools can name the caller
+		// in holder lists and errors.
+		next(w, r.WithContext(withCallerContext(r.Context(), r)))
 	}
 }
 
@@ -240,16 +258,18 @@ func (a *Agent) logRequests(next http.Handler) http.Handler {
 		}
 		// The browser window polls frames and state, and sends input on every pointer move and key.
 		// Keep those high-frequency routes out of the info log.
+		attrs := []any{"method", r.Method, "path", r.URL.Path, "status", rec.status}
+		// The caller id is attribution metadata, not a secret: log it when
+		// present so limiter/lease contention can be traced to its owner.
+		if c := sanitizeCaller(r.Header.Get(CallerHeader)); c != "" {
+			attrs = append(attrs, "caller", c)
+		}
 		if quietRoute(r.URL.Path) {
-			a.log.Debug("request", "method", r.Method, "path", r.URL.Path, "status", rec.status)
+			a.log.Debug("request", attrs...)
 			return
 		}
-		a.log.Info("request",
-			"method", r.Method,
-			"path", r.URL.Path,
-			"status", rec.status,
-			"duration_ms", time.Since(start).Milliseconds(),
-		)
+		attrs = append(attrs, "duration_ms", time.Since(start).Milliseconds())
+		a.log.Info("request", attrs...)
 	})
 }
 
@@ -285,6 +305,11 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // apiVersionResponse is the GET /v1/meta body.
 type apiVersionResponse struct {
 	APIVersion string `json:"api_version" example:"1"`
+	// Concurrency is the DAD_CONCURRENCY mode ("legacy" or "split"). Clients
+	// (notably the web desktop) read it to decide whether opening the
+	// browser window needs the GUI session lease. Additive: older clients
+	// ignore it.
+	Concurrency string `json:"concurrency,omitempty" example:"legacy"`
 }
 
 // appStartResponse is the POST /v1/apps/start body.
@@ -389,24 +414,63 @@ func browserMode() string {
 func (a *Agent) maybeStartChromium(ctx context.Context) {
 	if browserMode() == "boot" {
 		a.touch()
-		a.startBrowserLoop(ctx)
+		if err := a.startBrowserLoop(ctx); err != nil {
+			a.log.Warn("chromium supervisor not started", "err", err)
+		}
 	}
 }
 
 // startBrowserLoop starts the Chromium supervisor unless one is running. It keeps a screencast
 // attached and reattaches if Chromium exits. stopBrowser ends it.
-func (a *Agent) startBrowserLoop(root context.Context) {
+//
+// In split mode the supervisor owns one browser-context limiter slot for its
+// whole lifetime (the visible page is one of the budgeted contexts; headless
+// renders will share the same budget). Acquiring may queue up to the
+// category timeout, and saturation is returned as a *concurrency.SaturatedError
+// so HTTP handlers can answer 429. Legacy mode takes no slot.
+func (a *Agent) startBrowserLoop(ctx context.Context) error {
 	a.browserMu.Lock()
-	defer a.browserMu.Unlock()
 	if a.browser != nil {
-		return
+		a.browserMu.Unlock()
+		return nil
 	}
-	ctx, cancel := context.WithCancel(root)
-	a.browser = &browserRun{stop: cancel}
-	go a.chromiumLoop(ctx)
+	a.browserMu.Unlock()
+
+	var release func()
+	if a.splitMode() {
+		rel, err := a.acquireCategory(ctx, concurrency.CatBrowser)
+		if err != nil {
+			return err
+		}
+		release = rel
+	}
+	parent := a.root
+	if parent == nil {
+		parent = ctx
+	}
+	sctx, cancel := context.WithCancel(parent)
+
+	a.browserMu.Lock()
+	if a.browser != nil {
+		// Another goroutine started a supervisor while we queued.
+		a.browserMu.Unlock()
+		cancel()
+		if release != nil {
+			release()
+		}
+		return nil
+	}
+	run := &browserRun{stop: cancel, slotRelease: release}
+	a.browser = run
+	a.browserMu.Unlock()
+	go a.chromiumLoop(sctx, run)
+	return nil
 }
 
-func (a *Agent) chromiumLoop(ctx context.Context) {
+func (a *Agent) chromiumLoop(ctx context.Context, run *browserRun) {
+	if run != nil && run.slotRelease != nil {
+		defer run.slotRelease()
+	}
 	for ctx.Err() == nil {
 		if err := a.startChromiumOnce(ctx); err != nil {
 			a.log.Warn("chromium not available", "err", err)
@@ -428,11 +492,13 @@ func (a *Agent) ensureBrowser(ctx context.Context) (*cdp.Screencast, error) {
 	if sc := a.screencast(); sc != nil {
 		return sc, nil
 	}
-	root := a.root
-	if root == nil {
-		root = context.Background()
+	// Start (or join) the supervisor under the request context: in split
+	// mode this is also where the browser-context slot is acquired and
+	// attributed to the caller. Saturation surfaces immediately instead of
+	// after the 20s start deadline.
+	if err := a.startBrowserLoop(ctx); err != nil {
+		return nil, err
 	}
-	a.startBrowserLoop(root)
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		if sc := a.screencast(); sc != nil {

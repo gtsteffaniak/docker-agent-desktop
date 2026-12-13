@@ -19,8 +19,11 @@
 
 - OS-level fail-closed egress (`DAD_EGRESS` nftables modes + `DAD_EGRESS_ALLOW`), root entrypoint with `setpriv` privilege drop to `bot`, child `oom_score_adj` protection, hardened `docker-compose.example.yml`, and the CDP proxy/loopback spike. See [security.md](security.md).
 
+## Done (Phase 1b)
+
+- Concurrency split behind `DAD_CONCURRENCY=split` (legacy lease behaviour remains the default): browser/file/shell categories are limiter-bounded and lease-free, the GUI lease gates only display input and app start/stop, passive desktop viewing takes no lease, `X-Dad-Caller` attribution throughout, `GET /v1/concurrency` status, and a route-matrix contract test pinning every route's category. The web-fetch limiter (`DAD_FETCH_MAX`, default 8) is reserved for Phase 3. See [configuration.md](configuration.md#concurrency-dad_concurrency) and [sessions.md](sessions.md).
+
 ## Planned
 
-1. Phase 1b: `/v1` API break-up and concurrency split (not in 1a).
-2. Phase 3: browser-level proxy + `Fetch` guard wired into Chromium contexts, on the spiked design.
+1. Phase 3: browser-level proxy + `Fetch` guard wired into Chromium contexts, on the spiked design; `/v1/web/fetch` plugs into the reserved fetch limiter.
 2. First-class recording endpoints (`/v1/browser/recording/*` and MCP tools) on top of `dad-playwright`, so agents do not need the shell API to record.

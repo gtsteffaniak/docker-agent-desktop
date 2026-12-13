@@ -33,7 +33,8 @@ A mutating call without a valid session gets `409 Conflict` with a JSON body nam
 |--------|------|---------|-------------|
 | GET | `/healthz` | — | Liveness. Bare `200` when the agent is up. |
 | GET | `/v1/health` | no | Real session health (Chromium, Broadway, disk, session). |
-| GET | `/v1/meta` | no | `{"api_version":"1"}`. |
+| GET | `/v1/meta` | no | `{"api_version":"1","concurrency":"legacy"}` (`concurrency` is additive; `legacy` unless `DAD_CONCURRENCY=split`). |
+| GET | `/v1/concurrency` | no | Concurrency status: mode, whether split limiters are enforced, GUI lease holder, and each category's limit/in-use/queue/holders (with `X-Dad-Caller` attribution). See [configuration.md](configuration.md#concurrency-dad_concurrency). |
 | POST | `/v1/session/acquire` | no | Body `{"holder":{"kind":"agent","name":"…","run_id":"…"},"ttl_ms":90000}`. `201` with the session, or `409` naming the holder. |
 | POST | `/v1/session/keepalive` | no | Body `{"session_id":"…"}`. Extends the lease by its TTL. |
 | POST | `/v1/session/release` | no | Body `{"session_id":"…"}`. Ends the session. |

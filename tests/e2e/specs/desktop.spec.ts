@@ -50,18 +50,9 @@ test.describe.serial('desktop', () => {
     await page.goto(`${BASE_URL}/portal/?token=${DAD_TOKEN}`);
     await expect(page.getByTestId('computer-window-browser')).toBeVisible();
 
-    // The previous test's page released the desktop session on close; wait for
-    // this page's desktop session before navigating, or the socket refuses
-    // control messages and the address bar shows an error instead.
-    await expect
-      .poll(
-        async () => {
-          const st = await api(request, 'GET', '/v1/session');
-          return st.json?.session?.holder?.name;
-        },
-        { timeout: 15_000 },
-      )
-      .toBe('desktop');
+    // Passive viewing takes no session lease (Phase 1b): the desktop binds
+    // its "user" lease lazily on the first control message, so navigating
+    // below is what acquires it — there is no lease to wait for beforehand.
 
     const address = page.locator('.address');
     await address.click();
@@ -76,6 +67,17 @@ test.describe.serial('desktop', () => {
         { timeout: 30_000 },
       )
       .toBe('about:blank');
+
+    // The navigate control bound the desktop's lease lazily.
+    await expect
+      .poll(
+        async () => {
+          const st = await api(request, 'GET', '/v1/session');
+          return st.json?.session?.holder?.name;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe('desktop');
 
     // Terminal opens a window. Its app backend is Docker-only, so the iframe
     // behind it stays empty here — the window itself is the desktop's job.

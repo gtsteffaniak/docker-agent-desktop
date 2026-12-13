@@ -114,7 +114,10 @@ func (s *wsSocket) writeJSON(ctx context.Context, v any) error {
 // @Router /v1/browser/stream [get]
 func (a *Agent) handleBrowserStream(w http.ResponseWriter, r *http.Request) {
 	sid := r.URL.Query().Get("session")
-	if sid != "" {
+	// Split mode: viewing is passive and needs no lease, and control rides
+	// the browser category instead of the GUI lease, so the ?session= check
+	// does not apply at all.
+	if sid != "" && !a.splitMode() {
 		if _, err := a.sessionByID(sid); err != nil {
 			var held *sessionHeldError
 			switch {
@@ -161,6 +164,12 @@ func (a *Agent) serveBrowserSocket(w http.ResponseWriter, r *http.Request, bound
 func streamGate(a *Agent, bound *string) func(wsCommand) error {
 	return func(cmd wsCommand) error {
 		if cmd.Type == "session" {
+			return nil
+		}
+		// Split mode: the stream is browser-category, not GUI lease. Frames
+		// are passive and control messages (navigate/input/size) ride the
+		// browser limiter via ensureBrowser, so no lease check applies.
+		if a.splitMode() {
 			return nil
 		}
 		if *bound == "" {
@@ -298,7 +307,12 @@ func (a *Agent) readCommands(ctx context.Context, s *wsSocket, bound *string) {
 // an ack with ok:false and leaves the previous binding (if any) in place.
 func (a *Agent) bindSocketSession(ctx context.Context, s *wsSocket, cmd wsCommand, bound *string) {
 	ack := wsAck{Type: "ack", ID: cmd.ID, OK: false}
-	if _, err := a.sessionByID(cmd.SessionID); err != nil {
+	if a.splitMode() {
+		// No lease to bind: control is ungated in split mode. Ack ok so a
+		// legacy-flavoured client that binds anyway is not confused.
+		*bound = cmd.SessionID
+		ack.OK = true
+	} else if _, err := a.sessionByID(cmd.SessionID); err != nil {
 		ack.Error = err.Error()
 	} else {
 		*bound = cmd.SessionID
