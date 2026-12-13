@@ -223,7 +223,7 @@ func (a *Agent) handleBrowserNavigate(w http.ResponseWriter, r *http.Request) {
 	// Navigating is what starts Chromium, so the first address the user enters starts it.
 	sc, err := a.ensureBrowser(r.Context())
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		http.Error(w, err.Error(), browserErrStatus(err))
 		return
 	}
 	var body browserNavigateRequest

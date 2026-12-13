@@ -40,18 +40,54 @@ const browserRuns = new Map(); // id -> { alive: bool }
 
 // ---- Session ----------------------------------------------------------------------------------
 //
-// The /v1 mutating routes (app start, browser control over the socket) are session-gated: only
-// the session holder may act. The desktop holds one "user" session for its mutations, acquired
-// lazily on first use, kept alive every 30 s, and released on unload. If an agent holds the
-// session, acquisition returns 409 and the desktop keeps working read-only (frames and state
-// still flow) until the agent releases it — mutations are refused with the holder named,
-// instead of silently failing as they did before. The acquire is de-duplicated so a browser
-// window mounting while an app window opens does not race itself into a 409.
+// There are two concurrency regimes (DAD_CONCURRENCY, reported by /v1/meta):
+//
+//   - legacy: every mutating route needs the one "user" session lease. The
+//     desktop acquires it lazily on first real control (starting an app, or
+//     the first input/command on the browser socket), keeps it alive every
+//     30 s, and releases it on unload. Passive viewing — opening the browser
+//     window and watching frames — takes NO lease. If an agent holds the
+//     session, acquisition returns 409 and control is refused with the holder
+//     named, while viewing keeps working.
+//   - split: only app start/stop still needs the lease. Browser viewing and
+//     browser control ride the browser-context limiter and never lease.
+//
+// The acquire is de-duplicated so concurrent callers share one attempt.
 
 let desktopSession = null;       // our session id, or null when we hold nothing
 let desktopHolder = null;        // who holds the session when it is not ours
 let sessionPromise = null;       // in-flight acquire, so concurrent callers share one
 let sessionTimer = 0;            // keepalive interval
+let concurrencyMode = null;      // "legacy" | "split", from /v1/meta (cached)
+let modePromise = null;          // in-flight /v1/meta fetch
+
+// callerHeaders returns headers attributing this desktop's requests
+// (X-Dad-Caller: desktop), merged with any extras.
+function callerHeaders(extra) {
+  return { "X-Dad-Caller": "desktop", ...(extra || {}) };
+}
+
+// desktopConcurrencyMode fetches the server's concurrency mode once. Any
+// failure falls back to "legacy", the safe assumption (lease on control).
+async function desktopConcurrencyMode() {
+  if (concurrencyMode) return concurrencyMode;
+  if (!modePromise) {
+    modePromise = (async () => {
+      try {
+        const res = await fetch(publicURL("/v1/meta"), { headers: callerHeaders(), cache: "no-store" });
+        if (res.ok) {
+          const body = await res.json();
+          concurrencyMode = body.concurrency === "split" ? "split" : "legacy";
+          return concurrencyMode;
+        }
+      } catch {
+        // Agent briefly unreachable: assume legacy and retry next time.
+      }
+      return "legacy";
+    })().finally(() => { modePromise = null; });
+  }
+  return modePromise;
+}
 
 async function acquireDesktopSession() {
   if (desktopSession) return desktopSession;
@@ -60,7 +96,7 @@ async function acquireDesktopSession() {
       try {
         const res = await fetch(publicURL("/v1/session/acquire"), {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: callerHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ holder: { kind: "user", name: "desktop" }, ttl_ms: 300000 }),
         });
         if (res.ok) {
@@ -88,7 +124,7 @@ async function keepaliveDesktopSession() {
   try {
     const res = await fetch(publicURL("/v1/session/keepalive"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: callerHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ session_id: desktopSession }),
     });
     if (!res.ok) desktopSession = null; // expired or taken over; re-acquire on next use
@@ -104,7 +140,7 @@ function releaseDesktopSession() {
   desktopSession = null;
   fetch(publicURL("/v1/session/release"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: callerHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ session_id: id }),
     keepalive: true,
   }).catch(() => {});
@@ -337,11 +373,12 @@ function ensureWindow(id) {
     content.appendChild(frame);
     // Start the app's display first, so the frame does not load before the app is listening.
     // Starting a running app does nothing on the agent, so reopening a window is cheap.
-    // App start is session-gated: the desktop acquires its user session first. If an agent
-    // holds the session the start is refused (409) and the frame still loads — reads are
+    // App start is GUI control: it needs the user session in both concurrency
+    // modes, so the desktop acquires its lease here. If an agent holds the
+    // session the start is refused (409) and the frame still loads — reads are
     // open — but the app may not be running behind it; reopening the window retries.
     acquireDesktopSession().then((sid) => {
-      const headers = sid ? { "X-Dad-Session": sid } : {};
+      const headers = callerHeaders(sid ? { "X-Dad-Session": sid } : {});
       fetch(publicURL(`/v1/apps/start?id=${encodeURIComponent(app.id)}`), { method: "POST", headers, cache: "no-store" })
         .catch(() => {})
         .finally(() => { frame.src = publicURL(`/apps/${encodeURIComponent(app.id)}/`); });
@@ -583,6 +620,13 @@ function mountBrowser(content, windowEl) {
   let sock = null;
   let nextId = 1;
   const waiting = new Map(); // command id -> resolve, for commands that get an ack
+  // Control binding: viewing (frames/state) never needs it. In split mode the
+  // socket is control-capable from connect; in legacy mode the first real
+  // input/command acquires the user lease and binds it with a session
+  // message, and earlier input queues briefly until the bind lands.
+  let controlBound = false;
+  let bindPromise = null;
+  const pendingRaw = [];     // input queued while a legacy bind is in flight
 
   const setLive = (v) => {
     if (live === v) return;
@@ -606,7 +650,7 @@ function mountBrowser(content, windowEl) {
 
   // -- The socket: frames and state come down, commands and input go up --
 
-  const sendRaw = (msg) => {
+  const sendNow = (msg) => {
     if (sock && sock.readyState === WebSocket.OPEN) {
       sock.send(JSON.stringify(msg));
       return true;
@@ -614,15 +658,71 @@ function mountBrowser(content, windowEl) {
     return false;
   };
 
-  // A command that gets an ack. Resolves with {ok, error}, and never rejects.
-  const command = (msg) => new Promise((resolve) => {
-    const cid = nextId++;
-    waiting.set(cid, resolve);
-    if (!sendRaw({ ...msg, id: cid })) {
-      waiting.delete(cid);
-      resolve({ ok: false, error: "Not connected to the desktop" });
+  // ensureControlBound makes the socket allowed to send control messages.
+  // Split mode: always true, no lease involved. Legacy: acquires the user
+  // lease and binds it to this socket, resolving false (with desktopHolder
+  // naming the current holder) when the lease is someone else's.
+  const ensureControlBound = () => {
+    if (controlBound) return Promise.resolve(true);
+    if (!bindPromise) {
+      bindPromise = (async () => {
+        const mode = await desktopConcurrencyMode();
+        if (mode === "split") {
+          controlBound = true;
+          return true;
+        }
+        const sid = await acquireDesktopSession();
+        if (!sid) return false;
+        const cid = nextId++;
+        const ack = await new Promise((resolve) => {
+          waiting.set(cid, resolve);
+          if (!sendNow({ type: "session", session_id: sid, id: cid })) {
+            waiting.delete(cid);
+            resolve({ ok: false });
+          }
+        });
+        if (ack && ack.ok) {
+          controlBound = true;
+          return true;
+        }
+        return false;
+      })().finally(() => { bindPromise = null; });
     }
-  });
+    return bindPromise;
+  };
+
+  // sendRaw is for fire-and-forget input (pointer, keys, scroll, size).
+  // Before the socket is control-bound it queues (bounded) and flushes in
+  // order once binding lands; if binding fails the queue is dropped.
+  const sendRaw = (msg) => {
+    if (controlBound) return sendNow(msg);
+    pendingRaw.push(msg);
+    if (pendingRaw.length > 200) pendingRaw.splice(0, pendingRaw.length - 200);
+    ensureControlBound().then((ok) => {
+      if (!ok) {
+        pendingRaw.length = 0;
+        return;
+      }
+      while (pendingRaw.length) sendNow(pendingRaw.shift());
+    });
+    return true;
+  };
+
+  // A command that gets an ack. Resolves with {ok, error}, and never rejects.
+  const command = async (msg) => {
+    if (!(await ensureControlBound())) {
+      const who = desktopHolder && desktopHolder.name ? desktopHolder.name : "another user";
+      return { ok: false, error: `Session held by ${who}` };
+    }
+    return new Promise((resolve) => {
+      const cid = nextId++;
+      waiting.set(cid, resolve);
+      if (!sendNow({ ...msg, id: cid })) {
+        waiting.delete(cid);
+        resolve({ ok: false, error: "Not connected to the desktop" });
+      }
+    });
+  };
 
   const applyState = (st) => {
     const wasRunning = running;
@@ -651,14 +751,17 @@ function mountBrowser(content, windowEl) {
 
   const connect = async () => {
     if (!run.alive) return;
-    // A WebSocket cannot carry the X-Dad-Session header, so the session travels as
-    // ?session=<id> at connect time. Without a session the socket still streams frames
-    // and state, but every control message is refused until a session is bound.
-    const sid = await acquireDesktopSession();
+    // Passive viewing takes no lease: connect bare and let frames/state flow.
+    // Split mode is control-capable immediately; legacy mode binds the user
+    // lease lazily on the first input/command (see ensureControlBound), so
+    // merely opening this window never blocks an agent's session.
+    const mode = await desktopConcurrencyMode();
     if (!run.alive) return;
+    controlBound = mode === "split";
+    bindPromise = null;
+    pendingRaw.length = 0;
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const query = sid ? `?session=${encodeURIComponent(sid)}` : "";
-    const s = new WebSocket(`${proto}//${location.host}${publicURL("/v1/browser/stream")}${query}`);
+    const s = new WebSocket(`${proto}//${location.host}${publicURL("/v1/browser/stream")}`);
     s.binaryType = "blob";
     s.onmessage = async (ev) => {
       if (typeof ev.data !== "string") {
@@ -689,6 +792,9 @@ function mountBrowser(content, windowEl) {
     };
     s.onclose = () => {
       if (sock === s) sock = null;
+      controlBound = false;
+      bindPromise = null;
+      pendingRaw.length = 0;
       for (const done of waiting.values()) done({ ok: false, error: "Disconnected" });
       waiting.clear();
       setLive(false);

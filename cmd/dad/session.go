@@ -396,6 +396,12 @@ func (a *Agent) sessionFromRequest(r *http.Request) (*Session, int, string) {
 func (a *Agent) requireSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, code, msg := a.sessionFromRequest(r); code != 0 {
+			// Attribution: name the rejected caller so contention in logs
+			// and client errors shows who is waiting on whom. The JSON
+			// shape (error/holder/expires_at/paused) is unchanged.
+			if c := callerFromContext(r.Context()); c != "" {
+				msg += " (requested by caller=" + c + ")"
+			}
 			writeSessionError(w, code, msg, a.sessionState())
 			return
 		}
@@ -421,7 +427,13 @@ func writeSessionError(w http.ResponseWriter, code int, msg string, holder *Sess
 
 // sessionHolderName returns the name of the session holder named by the request,
 // or "user" when the request carries no live session (human-driven calls).
+// An explicit X-Dad-Caller attribution wins over both: in split mode headless
+// calls legitimately have no lease, and naming their caller in the activity
+// log is the point of the header.
 func (a *Agent) sessionHolderName(r *http.Request) string {
+	if c := callerFromContext(r.Context()); c != "" {
+		return c
+	}
 	if s, _, _ := a.sessionFromRequest(r); s != nil {
 		return s.Holder.Name
 	}

@@ -1,4 +1,40 @@
 definitions:
+  concurrency.Category:
+    enum:
+    - browser
+    - fetch
+    - file_read
+    - shell
+    - shell_background
+    type: string
+    x-enum-varnames:
+    - CatBrowser
+    - CatFetch
+    - CatFileRead
+    - CatShell
+    - CatShellBackground
+  concurrency.CategoryStatus:
+    properties:
+      category:
+        $ref: '#/definitions/concurrency.Category'
+      holders:
+        items:
+          $ref: '#/definitions/concurrency.Holder'
+        type: array
+      in_use:
+        type: integer
+      limit:
+        type: integer
+      queued:
+        type: integer
+    type: object
+  concurrency.Holder:
+    properties:
+      caller:
+        type: string
+      since:
+        type: string
+    type: object
   main.ActivityEvent:
     properties:
       actor:
@@ -95,6 +131,14 @@ definitions:
     properties:
       api_version:
         example: "1"
+        type: string
+      concurrency:
+        description: |-
+          Concurrency is the DAD_CONCURRENCY mode ("legacy" or "split"). Clients
+          (notably the web desktop) read it to decide whether opening the
+          browser window needs the GUI session lease. Additive: older clients
+          ignore it.
+        example: legacy
         type: string
     type: object
   main.appStartResponse:
@@ -241,6 +285,20 @@ definitions:
       text:
         type: string
     type: object
+  main.concurrencyOut:
+    properties:
+      categories:
+        items:
+          $ref: '#/definitions/concurrency.CategoryStatus'
+        type: array
+      enforced:
+        type: boolean
+      gui:
+        $ref: '#/definitions/main.guiStatus'
+      mode:
+        example: split
+        type: string
+    type: object
   main.displayClickRequest:
     properties:
       button:
@@ -333,6 +391,18 @@ definitions:
         type: array
       path:
         type: string
+    type: object
+  main.guiStatus:
+    properties:
+      expires_at:
+        type: string
+      holder:
+        $ref: '#/definitions/main.SessionHolder'
+      max:
+        example: 1
+        type: integer
+      paused:
+        type: boolean
     type: object
   main.healthChecks:
     properties:
@@ -1295,6 +1365,37 @@ paths:
       summary: Browser page text
       tags:
       - browser
+  /v1/concurrency:
+    get:
+      description: Reports the DAD_CONCURRENCY mode, whether split limiters are enforced,
+        the GUI session lease holder, and each limiter category (browser, fetch, file_read,
+        shell, shell_background) with its limit, in-use count, queue depth and holder
+        callers.
+      parameters:
+      - description: Agent token (or the dad_token cookie)
+        in: header
+        name: X-Dad-Token
+        type: string
+      - description: Optional caller attribution id, echoed in holder lists and errors
+        in: header
+        name: X-Dad-Caller
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Concurrency mode and limiter status
+          schema:
+            $ref: '#/definitions/main.concurrencyOut'
+        "401":
+          description: Missing or wrong token
+          schema:
+            type: string
+      security:
+      - ApiKeyAuth: []
+      summary: Concurrency status
+      tags:
+      - v1
   /v1/display/click:
     post:
       consumes:

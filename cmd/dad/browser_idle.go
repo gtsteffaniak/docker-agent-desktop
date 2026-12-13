@@ -13,6 +13,10 @@ const defaultBrowserIdle = 30 * time.Minute
 // browserRun is one Chromium supervisor. stop ends it and kills Chromium.
 type browserRun struct {
 	stop func()
+	// slotRelease frees this supervisor's browser-context limiter slot
+	// (split mode only; nil in legacy mode). Released by chromiumLoop when
+	// the supervisor exits.
+	slotRelease func()
 }
 
 // browserIdleTimeout reads DAD_BROWSER_IDLE_MINUTES. 0 disables the idle shutdown.

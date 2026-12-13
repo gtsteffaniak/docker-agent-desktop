@@ -1190,6 +1190,51 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/concurrency": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Reports the DAD_CONCURRENCY mode, whether split limiters are enforced, the GUI session lease holder, and each limiter category (browser, fetch, file_read, shell, shell_background) with its limit, in-use count, queue depth and holder callers.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "v1"
+                ],
+                "summary": "Concurrency status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent token (or the dad_token cookie)",
+                        "name": "X-Dad-Token",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional caller attribution id, echoed in holder lists and errors",
+                        "name": "X-Dad-Caller",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Concurrency mode and limiter status",
+                        "schema": {
+                            "$ref": "#/definitions/main.concurrencyOut"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/display/click": {
             "post": {
                 "security": [
@@ -2965,6 +3010,57 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "concurrency.Category": {
+            "type": "string",
+            "enum": [
+                "browser",
+                "fetch",
+                "file_read",
+                "shell",
+                "shell_background"
+            ],
+            "x-enum-varnames": [
+                "CatBrowser",
+                "CatFetch",
+                "CatFileRead",
+                "CatShell",
+                "CatShellBackground"
+            ]
+        },
+        "concurrency.CategoryStatus": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "$ref": "#/definitions/concurrency.Category"
+                },
+                "holders": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/concurrency.Holder"
+                    }
+                },
+                "in_use": {
+                    "type": "integer"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "queued": {
+                    "type": "integer"
+                }
+            }
+        },
+        "concurrency.Holder": {
+            "type": "object",
+            "properties": {
+                "caller": {
+                    "type": "string"
+                },
+                "since": {
+                    "type": "string"
+                }
+            }
+        },
         "main.ActivityEvent": {
             "type": "object",
             "properties": {
@@ -3111,6 +3207,11 @@ const docTemplate = `{
                 "api_version": {
                     "type": "string",
                     "example": "1"
+                },
+                "concurrency": {
+                    "description": "Concurrency is the DAD_CONCURRENCY mode (\"legacy\" or \"split\"). Clients\n(notably the web desktop) read it to decide whether opening the\nbrowser window needs the GUI session lease. Additive: older clients\nignore it.",
+                    "type": "string",
+                    "example": "legacy"
                 }
             }
         },
@@ -3334,6 +3435,27 @@ const docTemplate = `{
                 }
             }
         },
+        "main.concurrencyOut": {
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/concurrency.CategoryStatus"
+                    }
+                },
+                "enforced": {
+                    "type": "boolean"
+                },
+                "gui": {
+                    "$ref": "#/definitions/main.guiStatus"
+                },
+                "mode": {
+                    "type": "string",
+                    "example": "split"
+                }
+            }
+        },
         "main.displayClickRequest": {
             "type": "object",
             "properties": {
@@ -3476,6 +3598,24 @@ const docTemplate = `{
                 },
                 "path": {
                     "type": "string"
+                }
+            }
+        },
+        "main.guiStatus": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "string"
+                },
+                "holder": {
+                    "$ref": "#/definitions/main.SessionHolder"
+                },
+                "max": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "paused": {
+                    "type": "boolean"
                 }
             }
         },

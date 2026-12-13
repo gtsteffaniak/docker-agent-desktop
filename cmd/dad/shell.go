@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/gtsteffaniak/docker-agent-desktop/internal/concurrency"
 )
 
 // maxShellOutput caps captured stdout/stderr at 1 MiB each.
@@ -81,6 +83,9 @@ type shellJob struct {
 	// partial output; finish copies them into result.
 	out, errw *cappedWriter
 	start     time.Time
+	// releaseSlot frees this job's split-mode limiter slot (shell or
+	// shell_background category) when the job finishes. Nil in legacy mode.
+	releaseSlot func()
 }
 
 // shellJobStore is the process-wide jobs map. It is package-level because the
@@ -209,10 +214,32 @@ func (a *Agent) execShell(ctx context.Context, req ShellExecRequest) (ShellExecR
 	cmd.Stdout = outW
 	cmd.Stderr = errW
 
+	// Split mode: take a limiter slot before Start, queueing outside the
+	// jobs lock. Foreground exec queues (shell category, 15s default);
+	// background jobs never queue (shell_background, immediate fail).
+	// Saturation wraps errTooManyJobs so the HTTP handler keeps its 429
+	// mapping while the body names the slot holders.
+	if a.splitMode() {
+		cat := concurrency.CatShell
+		if req.Background {
+			cat = concurrency.CatShellBackground
+		}
+		release, err := a.acquireCategory(ctx, cat)
+		if err != nil {
+			cancel()
+			if concurrency.IsSaturated(err) {
+				return ShellExecResult{}, fmt.Errorf("%w: %v", errTooManyJobs, err)
+			}
+			return ShellExecResult{}, err
+		}
+		job.releaseSlot = release
+	}
+
 	// Reserve a running slot and register the job before Start, under one
-	// lock, so the running cap cannot be raced past.
+	// lock, so the running cap cannot be raced past. The legacy 32-job cap
+	// applies only in legacy mode; split mode's categories bound it tighter.
 	shellJobs.mu.Lock()
-	if shellJobs.runningLocked() >= maxRunningShellJobs {
+	if !a.splitMode() && shellJobs.runningLocked() >= maxRunningShellJobs {
 		shellJobs.mu.Unlock()
 		cancel()
 		return ShellExecResult{}, errTooManyJobs
@@ -220,6 +247,9 @@ func (a *Agent) execShell(ctx context.Context, req ShellExecRequest) (ShellExecR
 	job.start = time.Now()
 	if err := cmd.Start(); err != nil {
 		shellJobs.mu.Unlock()
+		if job.releaseSlot != nil {
+			job.releaseSlot()
+		}
 		cancel()
 		return ShellExecResult{}, err
 	}
@@ -276,9 +306,9 @@ func (s *shellJobStore) runningLocked() int {
 // process was reaped.
 func (s *shellJobStore) finish(id string, waitErr error, state *os.ProcessState) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	j, ok := s.jobs[id]
 	if !ok {
+		s.mu.Unlock()
 		return
 	}
 	res := &j.result
@@ -310,6 +340,13 @@ func (s *shellJobStore) finish(id string, waitErr error, state *os.ProcessState)
 	j.done = true
 	close(j.doneCh)
 	s.pruneLocked()
+	release := j.releaseSlot
+	j.releaseSlot = nil
+	s.mu.Unlock()
+	// Free the split-mode limiter slot outside the jobs lock.
+	if release != nil {
+		release()
+	}
 }
 
 // pruneLocked drops the oldest completed jobs while the map holds more than
@@ -534,10 +571,11 @@ func (a *Agent) handleShellJobKill(w http.ResponseWriter, r *http.Request) {
 }
 
 // registerShellRoutes mounts the shell endpoints. Mutating routes are
-// session-gated (auth first, then requireSession).
+// session-gated in legacy mode; in split mode they are limiter-bounded
+// instead (see execShell).
 func (a *Agent) registerShellRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
-	a.handle(mux, "POST /v1/shell/exec", auth(a.requireSession(a.handleShellExec)))
+	a.handle(mux, "POST /v1/shell/exec", auth(a.gate(gateLegacySession, a.handleShellExec)))
 	a.handle(mux, "GET /v1/shell/jobs", auth(a.handleShellJobs))
 	a.handle(mux, "GET /v1/shell/jobs/{id}", auth(a.handleShellJob))
-	a.handle(mux, "POST /v1/shell/jobs/{id}/kill", auth(a.requireSession(a.handleShellJobKill)))
+	a.handle(mux, "POST /v1/shell/jobs/{id}/kill", auth(a.gate(gateLegacySession, a.handleShellJobKill)))
 }

@@ -46,18 +46,25 @@ func (a *Agent) mountPortal(mux *http.ServeMux) {
 	}
 	static := http.StripPrefix("/desktop", http.FileServerFS(files))
 
-	mux.HandleFunc("GET /portal", func(w http.ResponseWriter, r *http.Request) {
+	// mount registers one UI route and records its pattern, so the
+	// route-matrix test can assert every mounted route has a concurrency
+	// classification even though these stay out of the OpenAPI spec.
+	mount := func(pattern string, h http.HandlerFunc) {
+		a.mounts = append(a.mounts, pattern)
+		mux.HandleFunc(pattern, h)
+	}
+	mount("GET /portal", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/desktop/", http.StatusMovedPermanently)
 	})
-	mux.HandleFunc("GET /portal/", a.portalAuth(func(w http.ResponseWriter, r *http.Request) {
+	mount("GET /portal/", a.portalAuth(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/desktop/", http.StatusSeeOther)
 	}))
-	mux.HandleFunc("GET /desktop", a.portalAuth(func(w http.ResponseWriter, r *http.Request) {
+	mount("GET /desktop", a.portalAuth(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/desktop/", http.StatusMovedPermanently)
 	}))
-	mux.HandleFunc("GET /desktop/", a.portalAuth(static.ServeHTTP))
-	mux.HandleFunc("GET /apps/{id}/socket", a.portalAuth(a.appSocket))
-	mux.HandleFunc("GET /apps/{id}/", a.portalAuth(a.appProxy))
+	mount("GET /desktop/", a.portalAuth(static.ServeHTTP))
+	mount("GET /apps/{id}/socket", a.portalAuth(a.appSocket))
+	mount("GET /apps/{id}/", a.portalAuth(a.appProxy))
 }
 
 // appPort returns the Broadway port for a registry app, or 0 when the app has none.

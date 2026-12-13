@@ -19,18 +19,18 @@ import (
 // messages are session-gated through the session bound to the socket (see
 // browser_ws.go).
 func (a *Agent) registerBrowserV1Routes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
-	a.handle(mux, "POST /v1/browser/start", auth(a.requireSession(a.handleBrowserStart)))
-	a.handle(mux, "POST /v1/browser/stop", auth(a.requireSession(a.handleBrowserStop)))
-	a.handle(mux, "POST /v1/browser/evaluate", auth(a.requireSession(a.handleBrowserEvaluate)))
-	a.handle(mux, "POST /v1/browser/act", auth(a.requireSession(a.handleBrowserAct)))
+	a.handle(mux, "POST /v1/browser/start", auth(a.gate(gateLegacySession, a.handleBrowserStart)))
+	a.handle(mux, "POST /v1/browser/stop", auth(a.gate(gateLegacySession, a.handleBrowserStop)))
+	a.handle(mux, "POST /v1/browser/evaluate", auth(a.gate(gateLegacySession, a.handleBrowserEvaluate)))
+	a.handle(mux, "POST /v1/browser/act", auth(a.gate(gateLegacySession, a.handleBrowserAct)))
 	a.handle(mux, "GET /v1/browser/text", auth(a.handleBrowserText))
 	a.handle(mux, "GET /v1/browser/state", auth(a.handleBrowserState))
-	a.handle(mux, "POST /v1/browser/navigate", auth(a.requireSession(a.handleV1BrowserNavigate)))
-	a.handle(mux, "POST /v1/browser/back", auth(a.requireSession(a.handleBrowserBack)))
-	a.handle(mux, "POST /v1/browser/forward", auth(a.requireSession(a.handleBrowserForward)))
-	a.handle(mux, "POST /v1/browser/reload", auth(a.requireSession(a.handleBrowserReload)))
-	a.handle(mux, "POST /v1/browser/input", auth(a.requireSession(a.handleBrowserInput)))
-	a.handle(mux, "POST /v1/browser/size", auth(a.requireSession(a.handleBrowserSize)))
+	a.handle(mux, "POST /v1/browser/navigate", auth(a.gate(gateLegacySession, a.handleV1BrowserNavigate)))
+	a.handle(mux, "POST /v1/browser/back", auth(a.gate(gateLegacySession, a.handleBrowserBack)))
+	a.handle(mux, "POST /v1/browser/forward", auth(a.gate(gateLegacySession, a.handleBrowserForward)))
+	a.handle(mux, "POST /v1/browser/reload", auth(a.gate(gateLegacySession, a.handleBrowserReload)))
+	a.handle(mux, "POST /v1/browser/input", auth(a.gate(gateLegacySession, a.handleBrowserInput)))
+	a.handle(mux, "POST /v1/browser/size", auth(a.gate(gateLegacySession, a.handleBrowserSize)))
 	a.handle(mux, "GET /v1/browser/frame", auth(a.handleBrowserFrame))
 	a.handle(mux, "GET /v1/browser/stream", auth(a.handleBrowserStream))
 }
@@ -71,7 +71,7 @@ type browserTextResponse struct {
 // @Router /v1/browser/start [post]
 func (a *Agent) handleBrowserStart(w http.ResponseWriter, r *http.Request) {
 	if _, err := a.ensureBrowser(r.Context()); err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		http.Error(w, err.Error(), browserErrStatus(err))
 		return
 	}
 	a.recordEvent("browser.start", a.sessionHolderName(r), "")

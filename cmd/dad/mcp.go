@@ -20,6 +20,7 @@ import (
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/apps"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/broadway"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/cdp"
+	"github.com/gtsteffaniak/docker-agent-desktop/internal/concurrency"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -86,6 +87,23 @@ func (a *Agent) mcpSession(id string) (*Session, error) {
 		return nil, errors.New("session paused")
 	}
 	return s, nil
+}
+
+// mcpHeadlessSession is the headless-category counterpart of mcpSession:
+// shell, file and browser tools. In legacy mode it is exactly mcpSession.
+// In split mode the GUI lease does not gate headless work at all: the
+// returned synthetic session names the caller (X-Dad-Caller, else "mcp") so
+// activity-log attribution keeps working, and the category limiters bound
+// the work instead.
+func (a *Agent) mcpHeadlessSession(ctx context.Context, id string) (*Session, error) {
+	if a.splitMode() {
+		name := callerFromContext(ctx)
+		if name == "" {
+			name = "mcp"
+		}
+		return &Session{Holder: SessionHolder{Kind: "agent", Name: name}}, nil
+	}
+	return a.mcpSession(id)
 }
 
 // mcpScreencast returns the attached screencast, or a clean error when
@@ -203,7 +221,7 @@ type sessionAcquireIn struct {
 }
 
 type sessionIDIn struct {
-	SessionID string `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 }
 
 type sessionEventsIn struct {
@@ -217,7 +235,7 @@ type emptyIn struct {
 }
 
 type shellExecIn struct {
-	SessionID  string            `json:"session_id" jsonschema:"id of the live session"`
+	SessionID  string            `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	Command    string            `json:"command,omitempty" jsonschema:"shell command, run via /bin/sh -c; exactly one of command or argv is required"`
 	Argv       []string          `json:"argv,omitempty" jsonschema:"argv to run directly; exactly one of command or argv is required"`
 	Cwd        string            `json:"cwd,omitempty" jsonschema:"working directory under home, default home"`
@@ -242,41 +260,41 @@ type filesReadIn struct {
 }
 
 type filesWriteIn struct {
-	SessionID string `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	Path      string `json:"path" jsonschema:"file under home"`
 	Content   string `json:"content" jsonschema:"file content, text or base64 per encoding"`
 	Encoding  string `json:"encoding,omitempty" jsonschema:"text (default) or base64"`
 }
 
 type filesDeleteIn struct {
-	SessionID string `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	Path      string `json:"path" jsonschema:"file or directory under home"`
 	Recursive bool   `json:"recursive,omitempty" jsonschema:"delete directories recursively"`
 }
 
 type filesPathIn struct {
-	SessionID string `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	Path      string `json:"path" jsonschema:"path under home"`
 }
 
 type filesMoveIn struct {
-	SessionID string `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	From      string `json:"from" jsonschema:"source path under home"`
 	To        string `json:"to" jsonschema:"destination path under home; must not already exist"`
 }
 
 type browserNavigateIn struct {
-	SessionID string `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	URL       string `json:"url" jsonschema:"address to load"`
 }
 
 type browserEvaluateIn struct {
-	SessionID  string `json:"session_id" jsonschema:"id of the live session"`
+	SessionID  string `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	Expression string `json:"expression" jsonschema:"JavaScript expression to evaluate in the page"`
 }
 
 type browserActIn struct {
-	SessionID string  `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string  `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	Kind      string  `json:"kind" jsonschema:"click, type, select, scroll or key"`
 	Selector  string  `json:"selector,omitempty" jsonschema:"CSS selector; click/type/select/scroll resolve it to the element centre"`
 	Text      string  `json:"text,omitempty" jsonschema:"text to type, or value to select"`
@@ -290,7 +308,7 @@ type browserActIn struct {
 }
 
 type browserInputIn struct {
-	SessionID string  `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string  `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	Type      string  `json:"type" jsonschema:"pointer, key, scroll or paste"`
 	Action    string  `json:"action,omitempty" jsonschema:"press, release or move for pointer; down or up for key; empty means press+release / down+up"`
 	X         float64 `json:"x,omitempty" jsonschema:"x coordinate for pointer/scroll"`
@@ -306,7 +324,7 @@ type browserInputIn struct {
 }
 
 type browserSizeIn struct {
-	SessionID string  `json:"session_id" jsonschema:"id of the live session"`
+	SessionID string  `json:"session_id,omitempty" jsonschema:"id of the live session; not required for headless tools in split mode (DAD_CONCURRENCY=split)"`
 	W         int     `json:"w" jsonschema:"viewport width"`
 	H         int     `json:"h" jsonschema:"viewport height"`
 	Scale     float64 `json:"scale,omitempty" jsonschema:"viewport scale"`
@@ -465,7 +483,7 @@ func (a *Agent) mcpHealthGet(ctx context.Context, _ *mcp.CallToolRequest, _ empt
 // --- shell ---
 
 func (a *Agent) mcpShellExec(ctx context.Context, _ *mcp.CallToolRequest, in shellExecIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -498,7 +516,7 @@ func (a *Agent) mcpShellJobGet(ctx context.Context, _ *mcp.CallToolRequest, in s
 }
 
 func (a *Agent) mcpShellJobKill(ctx context.Context, _ *mcp.CallToolRequest, in shellJobIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -528,6 +546,11 @@ func (a *Agent) mcpShellJobsList(ctx context.Context, _ *mcp.CallToolRequest, _ 
 // --- files ---
 
 func (a *Agent) mcpFilesList(ctx context.Context, _ *mcp.CallToolRequest, in filesListIn) (*mcp.CallToolResult, any, error) {
+	release, err := a.acquireCategory(ctx, concurrency.CatFileRead)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
 	entries, err := a.listFiles(in.Path)
 	if err != nil {
 		return nil, nil, err
@@ -542,6 +565,11 @@ func (a *Agent) mcpFilesRead(ctx context.Context, _ *mcp.CallToolRequest, in fil
 	if in.Path == "" {
 		return nil, nil, errors.New("path is required")
 	}
+	release, err := a.acquireCategory(ctx, concurrency.CatFileRead)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
 	data, err := a.readFile(in.Path)
 	if err != nil {
 		return nil, nil, err
@@ -558,7 +586,7 @@ func (a *Agent) mcpFilesRead(ctx context.Context, _ *mcp.CallToolRequest, in fil
 }
 
 func (a *Agent) mcpFilesWrite(ctx context.Context, _ *mcp.CallToolRequest, in filesWriteIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -587,7 +615,7 @@ func (a *Agent) mcpFilesWrite(ctx context.Context, _ *mcp.CallToolRequest, in fi
 }
 
 func (a *Agent) mcpFilesDelete(ctx context.Context, _ *mcp.CallToolRequest, in filesDeleteIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -602,7 +630,7 @@ func (a *Agent) mcpFilesDelete(ctx context.Context, _ *mcp.CallToolRequest, in f
 }
 
 func (a *Agent) mcpFilesMkdir(ctx context.Context, _ *mcp.CallToolRequest, in filesPathIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -618,7 +646,7 @@ func (a *Agent) mcpFilesMkdir(ctx context.Context, _ *mcp.CallToolRequest, in fi
 }
 
 func (a *Agent) mcpFilesMove(ctx context.Context, _ *mcp.CallToolRequest, in filesMoveIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -637,7 +665,7 @@ func (a *Agent) mcpFilesMove(ctx context.Context, _ *mcp.CallToolRequest, in fil
 // --- browser ---
 
 func (a *Agent) mcpBrowserStart(ctx context.Context, _ *mcp.CallToolRequest, in sessionIDIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -649,7 +677,7 @@ func (a *Agent) mcpBrowserStart(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 func (a *Agent) mcpBrowserStop(ctx context.Context, _ *mcp.CallToolRequest, in sessionIDIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -659,7 +687,7 @@ func (a *Agent) mcpBrowserStop(ctx context.Context, _ *mcp.CallToolRequest, in s
 }
 
 func (a *Agent) mcpBrowserNavigate(ctx context.Context, _ *mcp.CallToolRequest, in browserNavigateIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -681,7 +709,7 @@ func (a *Agent) mcpBrowserNavigate(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 func (a *Agent) mcpBrowserEvaluate(ctx context.Context, _ *mcp.CallToolRequest, in browserEvaluateIn) (*mcp.CallToolResult, any, error) {
-	if _, err := a.mcpSession(in.SessionID); err != nil {
+	if _, err := a.mcpHeadlessSession(ctx, in.SessionID); err != nil {
 		return nil, nil, err
 	}
 	sc, err := a.mcpScreencast()
@@ -709,7 +737,7 @@ func (a *Agent) mcpBrowserEvaluate(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 func (a *Agent) mcpBrowserAct(ctx context.Context, _ *mcp.CallToolRequest, in browserActIn) (*mcp.CallToolResult, any, error) {
-	s, err := a.mcpSession(in.SessionID)
+	s, err := a.mcpHeadlessSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -776,7 +804,7 @@ func (a *Agent) mcpBrowserState(ctx context.Context, _ *mcp.CallToolRequest, _ e
 
 func (a *Agent) mcpBrowserNavAction(kind string) func(context.Context, *mcp.CallToolRequest, sessionIDIn) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in sessionIDIn) (*mcp.CallToolResult, any, error) {
-		if _, err := a.mcpSession(in.SessionID); err != nil {
+		if _, err := a.mcpHeadlessSession(ctx, in.SessionID); err != nil {
 			return nil, nil, err
 		}
 		sc, err := a.mcpScreencast()
@@ -814,7 +842,7 @@ func (a *Agent) mcpBrowserReload(ctx context.Context, req *mcp.CallToolRequest, 
 }
 
 func (a *Agent) mcpBrowserInput(ctx context.Context, _ *mcp.CallToolRequest, in browserInputIn) (*mcp.CallToolResult, any, error) {
-	if _, err := a.mcpSession(in.SessionID); err != nil {
+	if _, err := a.mcpHeadlessSession(ctx, in.SessionID); err != nil {
 		return nil, nil, err
 	}
 	sc, err := a.mcpScreencast()
@@ -887,7 +915,7 @@ func (a *Agent) mcpBrowserInput(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 func (a *Agent) mcpBrowserSize(ctx context.Context, _ *mcp.CallToolRequest, in browserSizeIn) (*mcp.CallToolResult, any, error) {
-	if _, err := a.mcpSession(in.SessionID); err != nil {
+	if _, err := a.mcpHeadlessSession(ctx, in.SessionID); err != nil {
 		return nil, nil, err
 	}
 	sc, err := a.mcpScreencast()

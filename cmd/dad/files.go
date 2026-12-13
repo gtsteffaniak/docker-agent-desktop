@@ -576,13 +576,14 @@ func (a *Agent) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // registerFileRoutes mounts the file endpoints. Mutating routes are
-// session-gated (auth first, then requireSession).
+// session-gated in legacy mode and lease-free in split mode; fast reads are
+// limiter-bounded (file_read category) in split mode only.
 func (a *Agent) registerFileRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
-	a.handle(mux, "GET /v1/files/list", auth(a.handleFilesList))
-	a.handle(mux, "GET /v1/files/read", auth(a.handleFilesRead))
-	a.handle(mux, "POST /v1/files/write", auth(a.requireSession(a.handleFilesWrite)))
-	a.handle(mux, "POST /v1/files/upload", auth(a.requireSession(a.handleFilesUpload)))
-	a.handle(mux, "POST /v1/files/mkdir", auth(a.requireSession(a.handleFilesMkdir)))
-	a.handle(mux, "POST /v1/files/move", auth(a.requireSession(a.handleFilesMove)))
-	a.handle(mux, "DELETE /v1/files", auth(a.requireSession(a.handleFilesDelete)))
+	a.handle(mux, "GET /v1/files/list", auth(a.gateFileRead(a.handleFilesList)))
+	a.handle(mux, "GET /v1/files/read", auth(a.gateFileRead(a.handleFilesRead)))
+	a.handle(mux, "POST /v1/files/write", auth(a.gate(gateLegacySession, a.handleFilesWrite)))
+	a.handle(mux, "POST /v1/files/upload", auth(a.gate(gateLegacySession, a.handleFilesUpload)))
+	a.handle(mux, "POST /v1/files/mkdir", auth(a.gate(gateLegacySession, a.handleFilesMkdir)))
+	a.handle(mux, "POST /v1/files/move", auth(a.gate(gateLegacySession, a.handleFilesMove)))
+	a.handle(mux, "DELETE /v1/files", auth(a.gate(gateLegacySession, a.handleFilesDelete)))
 }

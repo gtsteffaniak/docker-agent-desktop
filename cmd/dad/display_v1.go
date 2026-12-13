@@ -13,11 +13,11 @@ import (
 func (a *Agent) registerDisplayV1Routes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
 	a.handle(mux, "GET /v1/display/screenshot", auth(a.handleScreenshot))
 	a.handle(mux, "GET /v1/display/meta", auth(a.handleBroadwayMeta))
-	a.handle(mux, "POST /v1/display/click", auth(a.requireSession(a.handleDisplayClick)))
-	a.handle(mux, "POST /v1/display/type", auth(a.requireSession(a.handleDisplayType)))
-	a.handle(mux, "POST /v1/display/key", auth(a.requireSession(a.handleDisplayKey)))
-	a.handle(mux, "POST /v1/display/scroll", auth(a.requireSession(a.handleDisplayScroll)))
-	a.handle(mux, "POST /v1/display/drag", auth(a.requireSession(a.handleDisplayDrag)))
+	a.handle(mux, "POST /v1/display/click", auth(a.gate(gateGUISession, a.handleDisplayClick)))
+	a.handle(mux, "POST /v1/display/type", auth(a.gate(gateGUISession, a.handleDisplayType)))
+	a.handle(mux, "POST /v1/display/key", auth(a.gate(gateGUISession, a.handleDisplayKey)))
+	a.handle(mux, "POST /v1/display/scroll", auth(a.gate(gateGUISession, a.handleDisplayScroll)))
+	a.handle(mux, "POST /v1/display/drag", auth(a.gate(gateGUISession, a.handleDisplayDrag)))
 }
 
 // displayClickRequest is the body of POST /v1/display/click. Button defaults to left (1);
