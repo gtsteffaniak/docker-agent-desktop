@@ -18,9 +18,12 @@
 # re-resolves debian:trixie-slim and rewrites the pin (see docs/image.md). The rootfs stage runs
 # apt-get upgrade, so security fixes newer than the pinned base still land on every rebuild.
 #
-# Runtime: the image runs as the unprivileged user "bot" (uid 1000). dad-apt installs Debian packages
-# without root into /home/bot (proot tier, persists with a home volume); for system-wide installs,
-# run as root (docker run --user root, or docker exec -u root) and use apt-get, or build a derived
+# Runtime: the image starts as root so the entrypoint can install nftables egress rules
+# (CAP_NET_ADMIN, see DAD_EGRESS in docs/configuration.md), then drops every privilege into the
+# unprivileged user "bot" (uid 1000) via setpriv before starting dad. dad, Chromium and the GTK
+# apps therefore all run as bot with no capabilities, and cannot alter the firewall afterwards.
+# dad-apt installs Debian packages without root into /home/bot (proot tier, persists with a home
+# volume); for system-wide installs, use docker exec -u root with apt-get, or build a derived
 # image. Build-time package lists are not supported.
 
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
@@ -101,7 +104,7 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean \
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     set -eux; \
-    pkgs="ca-certificates curl tini dbus-x11 libgtk-3-bin hicolor-icon-theme librsvg2-common \
+    pkgs="ca-certificates curl nftables util-linux tini dbus-x11 libgtk-3-bin hicolor-icon-theme librsvg2-common \
           lxterminal mousepad thunar chromium fonts-liberation nodejs libtalloc2"; \
     if [ "$WITH_SSH_CLIENT" = "true" ]; then pkgs="$pkgs openssh-client"; fi; \
     case "$WITH_EMOJI_FONT" in 1|true) pkgs="$pkgs fonts-noto-color-emoji" ;; esac; \
@@ -134,7 +137,12 @@ LABEL org.opencontainers.image.title="docker-agent-desktop" \
       org.opencontainers.image.licenses="MIT" \
       io.docker-agent-desktop.api-version="1"
 
-USER 1000:1000
+# No USER line: the container starts as root so the entrypoint can install the nftables egress
+# ruleset (needs CAP_NET_ADMIN granted with --cap-add=NET_ADMIN), then setpriv-drops to
+# bot (uid/gid 1000, no capabilities, no_new_privs) and re-execs itself before starting
+# broadwayd, D-Bus and dad. To run without the root phase (rootless Docker, Podman, kernels
+# without nftables), run with --user 1000:1000 and DAD_EGRESS=open. Existing containers must
+# be recreated to gain the capability and this entrypoint.
 WORKDIR /home/bot
 # No default token: the container refuses to start without DAD_TOKEN.
 # FROM scratch carries no ENV from the base, so PATH is set here. ~/.local/bin comes first: dad-apt
@@ -144,7 +152,8 @@ ENV PATH=/home/bot/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
     GTK_MODULES=dad-windows \
     NODE_PATH=/usr/local/lib/dad-playwright/node_modules \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-    DAD_CDP_URL=http://127.0.0.1:9222
+    DAD_CDP_URL=http://127.0.0.1:9222 \
+    DAD_EGRESS=public
 
 EXPOSE 8080
 HEALTHCHECK --interval=5s --timeout=2s --start-period=8s --retries=6 \

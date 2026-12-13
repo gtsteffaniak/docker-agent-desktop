@@ -66,6 +66,7 @@ dev: build dev-stop ## Build, run the container, and print the desktop URL
 	@echo "  Stop with Ctrl-C or: make dev-stop"
 	@echo ""
 	$(DOCKER) run --rm --name $(DEV_NAME) \
+	  --cap-add=NET_ADMIN \
 	  -p 127.0.0.1:$(DEV_PORT):8080 \
 	  -e DAD_TOKEN=$(DEV_TOKEN) \
 	  $(IMAGE)
