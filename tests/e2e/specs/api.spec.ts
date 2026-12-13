@@ -200,7 +200,8 @@ test.describe.serial('v1 api', () => {
 
     const list = await mcp(request, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     const names = list.json.result.tools.map((t: any) => t.name);
-    expect(names).toHaveLength(43);
+    expect(names).toHaveLength(44);
+    expect(names).toContain('web_fetch');
     expect(names).toContain('session_wait');
     expect(names).toContain('session_takeover');
     expect(names).toContain('browser_frame');

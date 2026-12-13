@@ -660,9 +660,7 @@ func (a *Agent) mcpFilesMkdir(ctx context.Context, _ *mcp.CallToolRequest, in fi
 // It never requires a session in either concurrency mode; the caller is
 // attributed from the request's X-Dad-Caller header.
 func (a *Agent) mcpWebFetch(ctx context.Context, _ *mcp.CallToolRequest, in webFetchIn) (*mcp.CallToolResult, any, error) {
-	out := a.webFetch(ctx, callerFromContext(ctx), webFetchRequest{
-		URL: in.URL, Format: in.Format, Render: in.Render, MaxChars: in.MaxChars,
-	})
+	out := a.webFetch(ctx, callerFromContext(ctx), webFetchRequest(in))
 	if out.Result != nil {
 		return nil, out.Result, nil
 	}
