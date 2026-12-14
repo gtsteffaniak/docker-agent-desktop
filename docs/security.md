@@ -51,6 +51,37 @@ Residual risks: anyone who can `docker exec -u root` (or run the container
 firewall protects against the *contents* (agent-driven shells, browsing),
 not against the operator. `DAD_EGRESS=open` disables layer 1 entirely.
 
+## Browser-layer guard (Phase 3, shipped)
+
+`POST /v1/web/fetch` (and its MCP twin) never lets a URL reach a socket
+unguarded. Three layers, each sufficient to refuse private destinations on
+its own:
+
+1. **Dial-time IP check (pure-Go and proxy).** Every connection dad opens
+   for a fetch — direct HTTP or through the render proxy — resolves the
+   hostname and dials only if *every* resolved address is public
+   (loopback, RFC1918, link-local incl. `169.254.169.254`, CGNAT, ULA and
+   friends refused; `localhost`/`*.localhost`/`metadata.google.internal`
+   refused by name). The check runs on the addresses actually dialed, so
+   DNS rebinding (public answer first, private second) is judged on the
+   second answer. Redirect hops re-validate scheme and addresses.
+2. **In-process SSRF proxy for renders.** Isolated Chromium contexts are
+   created with `proxyServer` pointed at a dad loopback proxy and
+   `proxyBypassList: "<-loopback>"` (removing Chromium's implicit loopback
+   bypass), so loopback/private destinations physically arrive at the
+   proxy and are refused before any upstream socket exists.
+3. **CDP Fetch guard.** Inside the render, every request is paused and
+   refused when it is a non-network scheme (`file:`, `chrome:`, …), a
+   classifier-blocked destination, or an Image/Media/Font subresource.
+   Public names resolving private pass this layer (it sees URLs, not
+   addresses) and are caught by layer 2 at dial time.
+
+Renders run in fresh browser contexts (`Target.createBrowserContext`) that
+are always disposed — success, timeout, client cancel or panic — so they
+share nothing with the visible profile (no cookies, no history) and leave
+no target behind. The visible page's context is never navigated by a
+fetch. `DAD_EGRESS` nftables remains the OS backstop under all of it.
+
 ## CDP proxy / loopback spike (Phase 1a verification)
 
 Question: can a browser-level context — `Target.createBrowserContext` with

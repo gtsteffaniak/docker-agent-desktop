@@ -18,7 +18,9 @@ Set these as environment variables on `docker run` or in `make dev`.
 | `DAD_BROWSER_IDLE_MINUTES` | `30` | Stop Chromium after this many minutes with no command or input from a client. The next navigation starts it again. `0` disables the idle stop. |
 | `DAD_CONCURRENCY` | `legacy` | Concurrency mode: `legacy` (one exclusive session lease gates every mutating route) or `split` (headless categories run lease-free under limiters; only GUI input/control needs the lease). See [Concurrency](#concurrency-dad_concurrency). |
 | `DAD_BROWSER_CONTEXT_MAX` | `2` | Chromium contexts allowed at once (the visible page plus headless renders). Split mode only. |
-| `DAD_FETCH_MAX` | `8` | Reserved pure-Go web-fetch slots for Phase 3's `/v1/web/fetch`. No endpoint uses them yet. |
+| `DAD_FETCH_MAX` | `8` | Pure-Go web-fetch slots for `/v1/web/fetch` (category 3). Enforced in both concurrency modes for that endpoint. |
+| `DAD_WEB_FETCH_QUEUE_MS` | `2000` | Category-3 queue wait for `/v1/web/fetch` before `429`. |
+| `DAD_WEB_RENDER_QUEUE_MS` | `10000` | Category-2 queue wait inside `/v1/web/fetch` before `503`/`render-busy`. |
 | `DAD_FILE_READ_MAX` | `16` | Concurrent fast file reads (list/read). Split mode only. |
 | `DAD_SHELL_MAX` | `6` | Concurrent foreground shell executions. Split mode only. |
 | `DAD_SHELL_BG_MAX` | `8` | Concurrent background shell jobs; excess fails fast. Split mode only. |
@@ -88,7 +90,7 @@ waits on a human watching the desktop (and vice versa):
 |----------|-------|---------------------|-------|
 | GUI session | max 1 (the lease itself) | **required** | Display input (`/v1/display/*`) and app start/stop only. Real input/control. |
 | Browser contexts | `DAD_BROWSER_CONTEXT_MAX` (2) | none | The Chromium supervisor owns one slot for its lifetime; headless JS renders will share the budget. Queues 20 s, then `429`. |
-| Web fetch | `DAD_FETCH_MAX` (8) | none | Reserved for Phase 3's `/v1/web/fetch` (pure-Go HTTP, lease-free). The limiter exists; no endpoint yet. |
+| Web fetch | `DAD_FETCH_MAX` (8) | none | `/v1/web/fetch` (pure-Go HTTP, lease-free in both modes — this endpoint always enforces its pools). Timeouts: fetch queue 2 s (`DAD_WEB_FETCH_QUEUE_MS`), static fetch 15 s, render queue 10 s (`DAD_WEB_RENDER_QUEUE_MS`, after releasing the fetch slot), render 20 s, overall ≈47 s. |
 | File reads | `DAD_FILE_READ_MAX` (16) | none | `GET /v1/files/list|read` and the MCP equivalents. Queues 10 s, then `429`. |
 | Shell exec | `DAD_SHELL_MAX` (6) | none | Foreground `POST /v1/shell/exec`. Queues 15 s, then `429`. |
 | Background jobs | `DAD_SHELL_BG_MAX` (8) | none | `background: true` jobs. Never queue: `429` immediately when full. |

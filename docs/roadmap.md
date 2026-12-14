@@ -23,7 +23,10 @@
 
 - Concurrency split behind `DAD_CONCURRENCY=split` (legacy lease behaviour remains the default): browser/file/shell categories are limiter-bounded and lease-free, the GUI lease gates only display input and app start/stop, passive desktop viewing takes no lease, `X-Dad-Caller` attribution throughout, `GET /v1/concurrency` status, and a route-matrix contract test pinning every route's category. The web-fetch limiter (`DAD_FETCH_MAX`, default 8) is reserved for Phase 3. See [configuration.md](configuration.md#concurrency-dad_concurrency) and [sessions.md](sessions.md).
 
+## Done (Phase 3)
+
+- `/v1/web/fetch` (+ MCP `web_fetch`): SSRF-guarded pure-Go fetch (dial-time IP checks, redirect revalidation) with escalation to isolated Chromium renders — in-process SSRF proxy + per-context proxy config, CDP Fetch guard, always-disposed contexts. Lease-free in both concurrency modes, bounded by the category-3 fetch pool and category-2 render pool, caller-attributed and audit-logged. See [security.md](security.md#browser-layer-guard-phase-3-shipped) and [api.md](api.md).
+
 ## Planned
 
-1. Phase 3: browser-level proxy + `Fetch` guard wired into Chromium contexts, on the spiked design; `/v1/web/fetch` plugs into the reserved fetch limiter.
-2. First-class recording endpoints (`/v1/browser/recording/*` and MCP tools) on top of `dad-playwright`, so agents do not need the shell API to record.
+1. First-class recording endpoints (`/v1/browser/recording/*` and MCP tools) on top of `dad-playwright`, so agents do not need the shell API to record.

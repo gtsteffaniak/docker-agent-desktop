@@ -566,6 +566,67 @@ definitions:
           $ref: '#/definitions/main.ShellExecResult'
         type: array
     type: object
+  main.webFetchError:
+    properties:
+      category:
+        example: 3
+        type: integer
+      error:
+        example: http fetch pool full
+        type: string
+    type: object
+  main.webFetchRequest:
+    properties:
+      format:
+        description: auto|markdown|text|html
+        example: auto
+        type: string
+      max_chars:
+        example: 10000
+        type: integer
+      render:
+        description: auto|never|always
+        example: auto
+        type: string
+      url:
+        example: https://example.com
+        type: string
+    type: object
+  main.webFetchResult:
+    properties:
+      blocked_reason:
+        type: string
+      content:
+        type: string
+      content_hash:
+        type: string
+      content_length:
+        type: integer
+      content_type:
+        type: string
+      fetched_at:
+        type: string
+      final_url:
+        type: string
+      links:
+        items:
+          type: string
+        type: array
+      needs_js:
+        type: boolean
+      note:
+        type: string
+      rendered_js:
+        type: boolean
+      skipped:
+        type: boolean
+      status_code:
+        type: integer
+      title:
+        type: string
+      truncated:
+        type: boolean
+    type: object
 info:
   contact: {}
   description: 'The stable /v1 API of docker-agent-desktop: shell, files, browser,
@@ -2578,6 +2639,76 @@ paths:
       summary: Kill a shell job
       tags:
       - shell
+  /v1/web/fetch:
+    post:
+      consumes:
+      - application/json
+      description: Fetches a URL over pure-Go HTTP with SSRF-guarded dialing; escalates
+        to an isolated Chromium context when the page needs JavaScript (render=auto)
+        or on request (render=always). Lease-free in both concurrency modes; requires
+        X-Dad-Token and X-Dad-Caller. Bounded by the category-3 fetch pool (429) and
+        category-2 render pool (503 for render=always, blocked_reason=render-busy
+        for render=auto).
+      parameters:
+      - description: Agent token (or the dad_token cookie)
+        in: header
+        name: X-Dad-Token
+        type: string
+      - description: Caller attribution id (required)
+        in: header
+        name: X-Dad-Caller
+        required: true
+        type: string
+      - description: URL, format, render mode and size budget
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/main.webFetchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Fetch result (also for upstream 4xx/challenge pages)
+          schema:
+            $ref: '#/definitions/main.webFetchResult'
+        "400":
+          description: Missing caller, invalid URL/format/render/max_chars
+          schema:
+            $ref: '#/definitions/main.webFetchError'
+        "401":
+          description: Missing or wrong token
+          schema:
+            type: string
+        "403":
+          description: Blocked non-public destination
+          schema:
+            $ref: '#/definitions/main.webFetchError'
+        "429":
+          description: Fetch pool full (category 3); Retry-After set
+          schema:
+            $ref: '#/definitions/main.webFetchError'
+        "499":
+          description: Client cancelled
+          schema:
+            $ref: '#/definitions/main.webFetchError'
+        "502":
+          description: Static fetch or render failed
+          schema:
+            $ref: '#/definitions/main.webFetchError'
+        "503":
+          description: Render slots busy (category 2, render=always)
+          schema:
+            $ref: '#/definitions/main.webFetchError'
+        "504":
+          description: Static fetch or render timed out
+          schema:
+            $ref: '#/definitions/main.webFetchError'
+      security:
+      - ApiKeyAuth: []
+      summary: Fetch a web page (static, optionally JS-rendered)
+      tags:
+      - v1
 securityDefinitions:
   ApiKeyAuth:
     description: Agent token, set from DAD_TOKEN. The dad_token portal cookie is accepted

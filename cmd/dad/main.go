@@ -27,6 +27,7 @@ import (
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/cdp"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/concurrency"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/logging"
+	"github.com/gtsteffaniak/html-web-crawler/fetch"
 )
 
 const cookieName = "dad_token"
@@ -73,6 +74,15 @@ type Agent struct {
 	// as legacy.
 	concMode concurrency.Mode
 	conc     *concurrency.Manager
+	// Web fetch (Phase 3, web_v1.go): the static and render crawler
+	// clients, the category queue waits, and the browser-start seam.
+	// webQueueConfigured distinguishes "env said 0" from "unset".
+	webStaticClient       *fetch.Client
+	webRenderClient       *fetch.Client
+	webFetchQueueTimeout  time.Duration
+	webRenderQueueTimeout time.Duration
+	webQueueConfigured    bool
+	webEnsureBrowserFunc  func(context.Context) error
 }
 
 // Docker Agent Desktop API.
@@ -177,11 +187,24 @@ func run(token string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	webFetchQueue, webRenderQueue, err := parseWebQueueEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	client := broadway.NewClient(broadway.Config{HostPort: host, Width: w, Height: h, Backdrop: bg}, log)
 	go func() { _ = client.Run(ctx) }()
 	defer client.Close()
 
-	a := &Agent{token: token, log: log, broadway: client, bg: bg, root: ctx, startedAt: time.Now(), concMode: concMode, conc: concMgr}
+	webStatic, webRender := buildWebFetchClients(
+		newGuardedHTTPClient(webStaticTimeout),
+		webJSRenderer{r: cdp.NewCDPRenderer("127.0.0.1:9222")},
+	)
+	a := &Agent{
+		token: token, log: log, broadway: client, bg: bg, root: ctx, startedAt: time.Now(),
+		concMode: concMode, conc: concMgr,
+		webStaticClient: webStatic, webRenderClient: webRender,
+		webFetchQueueTimeout: webFetchQueue, webRenderQueueTimeout: webRenderQueue, webQueueConfigured: true,
+	}
 	go a.watchBrowserIdle(ctx)
 	go a.maybeStartChromium(ctx)
 	go a.autostartApps()

@@ -25,6 +25,7 @@ type routeExpectation struct {
 //   - gui:          interactive input/control; GUI lease required in BOTH modes
 //   - browser:      browser category; lease-gated in legacy, slot-bounded in split
 //   - file_read:    file_read limiter in split mode
+//   - fetch:        Phase 3 web fetch; fetch-pool bounded in both modes, never leased
 //   - file_write:   lease-gated in legacy, lease-free (unbounded) in split
 //   - shell:        shell/shell_background limiters in split mode
 //   - session:      the lease administration routes themselves
@@ -96,6 +97,11 @@ var routeMatrix = []routeExpectation{
 	{"POST /v1/apps/stop", "gui", true, true, ""},
 	{"GET /v1/apps", "none", false, false, ""},
 
+	// Web fetch (Phase 3): lease-free in BOTH modes; the category-3 fetch
+	// pool bounds the static phase and category 2 bounds renders. The
+	// endpoint requires X-Dad-Caller but never the GUI lease.
+	{"POST /v1/web/fetch", "fetch", false, false, "fetch"},
+
 	// MCP: gates are per-tool (mcpSession for GUI tools,
 	// mcpHeadlessSession for headless tools).
 	{"POST /mcp", "mcp", false, false, ""},
@@ -156,6 +162,7 @@ func TestRouteMatrixSpotChecks(t *testing.T) {
 		{"GET /v1/files/read", "file_read", false, false, "file_read"},
 		{"POST /v1/browser/navigate", "browser", true, false, "browser"},
 		{"GET /v1/browser/stream", "browser", false, false, "browser"},
+		{"POST /v1/web/fetch", "fetch", false, false, "fetch"},
 		{"GET /v1/concurrency", "none", false, false, ""},
 	}
 	for _, want := range checks {

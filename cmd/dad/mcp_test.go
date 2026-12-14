@@ -22,7 +22,7 @@ var expectedMCPTools = []string{
 	"session_takeover", "health_get",
 	"shell_exec", "shell_job_get", "shell_job_kill", "shell_jobs_list",
 	"files_list", "files_read", "files_write", "files_delete", "files_mkdir",
-	"files_move",
+	"files_move", "web_fetch",
 	"browser_start", "browser_stop", "browser_navigate", "browser_evaluate",
 	"browser_act", "browser_text", "browser_state", "browser_back",
 	"browser_forward", "browser_reload", "browser_input", "browser_size",

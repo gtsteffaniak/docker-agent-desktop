@@ -31,5 +31,6 @@ func (a *Agent) registerV1(mux *http.ServeMux, auth func(http.HandlerFunc) http.
 	a.registerBrowserV1Routes(mux, auth)
 	a.registerDisplayV1Routes(mux, auth)
 	a.registerAppsV1Routes(mux, auth)
+	a.registerWebV1Routes(mux, auth)
 	a.handle(mux, "GET /v1/concurrency", auth(a.handleConcurrency))
 }

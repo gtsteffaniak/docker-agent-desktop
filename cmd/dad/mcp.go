@@ -169,6 +169,9 @@ func (a *Agent) registerMCPTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "files_delete", Description: "Delete a file, or a directory with recursive true. The home directory itself can never be deleted."}, a.mcpFilesDelete)
 	mcp.AddTool(server, &mcp.Tool{Name: "files_mkdir", Description: "Create a directory, including parents."}, a.mcpFilesMkdir)
 	mcp.AddTool(server, &mcp.Tool{Name: "files_move", Description: "Rename or move a file or directory within the home directory. The destination must not already exist."}, a.mcpFilesMove)
+	// Web fetch (Phase 3): lease-free in both concurrency modes; bounded by
+	// the fetch/render limiters, caller attribution via X-Dad-Caller.
+	mcp.AddTool(server, &mcp.Tool{Name: "web_fetch", Description: "Fetch a public URL and return extracted content (final_url, status_code, content, links, blocked_reason). Pure-Go HTTP first; render=auto escalates to an isolated Chromium context when the page needs JS; render=always always renders. Non-public destinations are refused. Requires the X-Dad-Caller header on the MCP request."}, a.mcpWebFetch)
 	// Browser.
 	mcp.AddTool(server, &mcp.Tool{Name: "browser_start", Description: "Start Chromium and wait until its screencast is attached."}, a.mcpBrowserStart)
 	mcp.AddTool(server, &mcp.Tool{Name: "browser_stop", Description: "Stop Chromium."}, a.mcpBrowserStop)
@@ -257,6 +260,14 @@ type filesListIn struct {
 type filesReadIn struct {
 	SessionID string `json:"session_id,omitempty" jsonschema:"id of the live session; ignored for reads"`
 	Path      string `json:"path" jsonschema:"file under home"`
+}
+
+// webFetchIn is the web_fetch tool arguments (mirrors POST /v1/web/fetch).
+type webFetchIn struct {
+	URL      string `json:"url" jsonschema:"absolute http(s) URL to fetch"`
+	Format   string `json:"format,omitempty" jsonschema:"auto (default), markdown, text or html"`
+	Render   string `json:"render,omitempty" jsonschema:"auto (default), never or always"`
+	MaxChars int    `json:"max_chars,omitempty" jsonschema:"content budget, default 10000, clamped to 1000000"`
 }
 
 type filesWriteIn struct {
@@ -643,6 +654,17 @@ func (a *Agent) mcpFilesMkdir(ctx context.Context, _ *mcp.CallToolRequest, in fi
 	a.recordEvent("files.mkdir", s.Holder.Name, in.Path)
 	abs, _ := a.jailPath(in.Path)
 	return nil, map[string]any{"path": a.relHome(abs)}, nil
+}
+
+// mcpWebFetch is the web_fetch tool: the same service as POST /v1/web/fetch.
+// It never requires a session in either concurrency mode; the caller is
+// attributed from the request's X-Dad-Caller header.
+func (a *Agent) mcpWebFetch(ctx context.Context, _ *mcp.CallToolRequest, in webFetchIn) (*mcp.CallToolResult, any, error) {
+	out := a.webFetch(ctx, callerFromContext(ctx), webFetchRequest(in))
+	if out.Result != nil {
+		return nil, out.Result, nil
+	}
+	return nil, nil, fmt.Errorf("%s (status %d, category %d)", out.Error, out.Status, out.Category)
 }
 
 func (a *Agent) mcpFilesMove(ctx context.Context, _ *mcp.CallToolRequest, in filesMoveIn) (*mcp.CallToolResult, any, error) {
