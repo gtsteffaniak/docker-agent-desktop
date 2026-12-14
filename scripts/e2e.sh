@@ -297,9 +297,11 @@ grep -q 'Example Domain' "$WORKDIR/wf-static.json" || fail "static fetch content
 code=$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -H 'Content-Type: application/json' \
   -d '{"url":"https://example.com/"}' "$BASE/v1/web/fetch")
 [[ "$code" == 400 ]] || fail "web fetch without X-Dad-Caller returned $code, want 400"
-# Private/loopback/metadata targets are refused with a clear 403.
+# Private/loopback/metadata targets are refused with a clear 403. The
+# unspecified forms ([::], 0.0.0.0) connect to loopback on Linux and must
+# be refused too.
 for u in "http://127.0.0.1:8080/" "http://127.0.0.1:9222/json/version" "http://127.0.0.1:8081/" \
-         "http://169.254.169.254/latest/meta-data/" "http://[::1]:8080/"; do
+         "http://169.254.169.254/latest/meta-data/" "http://[::1]:8080/" "http://[::]:8080/" "http://0.0.0.0:8080/"; do
   code=$(curl -s -o "$WORKDIR/wf-block.json" -w '%{http_code}' "${WF[@]}" -d "{\"url\":\"$u\"}" "$BASE/v1/web/fetch")
   [[ "$code" == 403 ]] || fail "web fetch $u returned $code, want 403: $(cat "$WORKDIR/wf-block.json")"
 done
@@ -328,8 +330,9 @@ code=$(curl -s -o "$WORKDIR/wf-redir.json" -w '%{http_code}' "${WF[@]}" -d "{\"u
 # at dad's start) to 203.0.113.1, a TEST-NET address dad's classifier treats
 # as public; scripts/ipalias.go adds that address to the container's lo (the
 # image has no iproute2), where the node fixture listens on all interfaces.
-# nftables is untouched: lo traffic is accepted by the ruleset's first rule,
-# and no egress rule changes. This exercises the deferred cases for real: a
+# The only nftables rules ahead of the lo accept drop never-legitimate
+# destinations (unspecified/multicast/reserved); TEST-NET is not among
+# them, so the alias still passes. This exercises the deferred cases for real: a
 # redirect from an allowed first hop to a private second hop, and a private
 # subresource fetched from an allowed page.
 command -v go >/dev/null || fail "go toolchain required to build scripts/ipalias.go (the lo-alias fixture helper)"
