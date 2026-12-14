@@ -5,7 +5,7 @@
 - The desktop has no clipboard sharing between apps, and no audio.
 - Broadway command parsing for some opcodes (`r`, `R`, `p`, `g`, `u`, `k`) skips fields without checking their widths against the protocol. Verify against GTK's `broadway.js` before relying on them.
 - Chromium runs with `--no-sandbox` inside the container. Acceptable for a single-tenant container, but revisit before multi-tenant use.
-- Loopback is reachable from Chromium at the OS layer (dad, Broadway and CDP live there). Phase 3 closes it inside the browser: the CDP proxy + `Fetch` interception design is spiked and verified (see [security.md](security.md)); remaining work is wiring the proxy and resolving public names at the proxy before dialing.
+- Loopback is reachable from Chromium at the OS layer (dad, Broadway and CDP live there). Phase 3 closes it inside the browser with the CDP proxy + `Fetch` interception (shipped — see [security.md](security.md#browser-layer-guard-phase-3-shipped)).
 
 ## Done
 
@@ -21,11 +21,15 @@
 
 ## Done (Phase 1b)
 
-- Concurrency split behind `DAD_CONCURRENCY=split` (legacy lease behaviour remains the default): browser/file/shell categories are limiter-bounded and lease-free, the GUI lease gates only display input and app start/stop, passive desktop viewing takes no lease, `X-Dad-Caller` attribution throughout, `GET /v1/concurrency` status, and a route-matrix contract test pinning every route's category. The web-fetch limiter (`DAD_FETCH_MAX`, default 8) is reserved for Phase 3. See [configuration.md](configuration.md#concurrency-dad_concurrency) and [sessions.md](sessions.md).
+- Concurrency split behind `DAD_CONCURRENCY=split` (legacy remained the default at the time; flipped later — see below): browser/file/shell categories are limiter-bounded and lease-free, the GUI lease gates only display input and app start/stop, passive desktop viewing takes no lease, `X-Dad-Caller` attribution throughout, `GET /v1/concurrency` status, and a route-matrix contract test pinning every route's category. The web-fetch limiter (`DAD_FETCH_MAX`, default 8) was reserved for Phase 3. See [configuration.md](configuration.md#concurrency-dad_concurrency) and [sessions.md](sessions.md).
 
 ## Done (Phase 3)
 
 - `/v1/web/fetch` (+ MCP `web_fetch`): SSRF-guarded pure-Go fetch (dial-time IP checks, redirect revalidation) with escalation to isolated Chromium renders — in-process SSRF proxy + per-context proxy config, CDP Fetch guard, always-disposed contexts. Lease-free in both concurrency modes, bounded by the category-3 fetch pool and category-2 render pool, caller-attributed and audit-logged. See [security.md](security.md#browser-layer-guard-phase-3-shipped) and [api.md](api.md).
+
+## Done (concurrency default flip)
+
+- Split is now the default `DAD_CONCURRENCY` mode (unset ⇒ split); `legacy` remains an explicit opt-out restoring the single-lease contract. Flipped once clients migrated: quantum-bots sends `X-Dad-Caller`, handles `429` separately from `409`, and launches computers in split mode. Headless callers must now send `X-Dad-Caller` (required on `/v1/web/fetch`, attribution elsewhere). See [configuration.md](configuration.md#concurrency-dad_concurrency).
 
 ## Planned
 

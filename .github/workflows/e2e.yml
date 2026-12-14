@@ -66,3 +66,19 @@ jobs:
             tests/e2e/playwright-report
             tests/e2e/test-results
           retention-days: 7
+
+  docker:
+    name: docker e2e
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Build image
+        run: docker build -f docker/Dockerfile -t docker-agent-desktop:ci .
+      - name: Docker e2e against the real image
+        # scripts/e2e.sh needs Go on the host PATH only to build the
+        # scripts/ipalias.go lo-alias fixture helper.
+        run: DAD_IMAGE=docker-agent-desktop:ci ./scripts/e2e.sh

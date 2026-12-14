@@ -69,9 +69,9 @@ type Agent struct {
 	// the route-matrix test accounts for them separately.
 	mounts []string
 	// concMode and conc are the Phase 1b concurrency split configuration:
-	// the mode (legacy unless DAD_CONCURRENCY=split) and the category
-	// limiter manager. conc may be nil on test Agents; helpers treat that
-	// as legacy.
+	// the mode (split by default; DAD_CONCURRENCY=legacy opts out) and the
+	// category limiter manager. conc may be nil on test Agents; helpers
+	// treat a zero-value mode as legacy.
 	concMode concurrency.Mode
 	conc     *concurrency.Manager
 	// Web fetch (Phase 3, web_v1.go): the static and render crawler
@@ -332,7 +332,7 @@ type apiVersionResponse struct {
 	// (notably the web desktop) read it to decide whether opening the
 	// browser window needs the GUI session lease. Additive: older clients
 	// ignore it.
-	Concurrency string `json:"concurrency,omitempty" example:"legacy"`
+	Concurrency string `json:"concurrency,omitempty" example:"split"`
 }
 
 // appStartResponse is the POST /v1/apps/start body.

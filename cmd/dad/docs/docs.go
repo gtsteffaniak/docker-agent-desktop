@@ -1101,7 +1101,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "The live browser socket: binary JPEG frames and navigation-state messages pumped down, navigate/pointer/key/scroll/paste/size commands read in order. A WebSocket cannot carry the X-Dad-Session header, so the session travels as ?session=\u003cid\u003e at connect, or a {\"type\":\"session\",\"session_id\":\"...\"} message that (re)binds the socket mid-connection. Frames and state flow without a session (reads); every control message is refused while no live, unpaused session is bound. A ?session= naming no live session is a 409 at connect time. Control messages carrying an \"id\" get an {\"type\":\"ack\",\"id\",\"ok\",\"error\"} reply.",
+                "description": "The live browser socket: binary JPEG frames and navigation-state messages pumped down, navigate/pointer/key/scroll/paste/size commands read in order. A WebSocket cannot carry the X-Dad-Session header, so the session travels as ?session=\u003cid\u003e at connect, or a {\"type\":\"session\",\"session_id\":\"...\"} message that (re)binds the socket mid-connection. Frames and state flow without a session (reads); every control message is refused while no live, unpaused session is bound. A ?session= naming no live session is a 409 at connect time in legacy mode; in split mode (the default) the parameter is ignored and control rides the browser limiter. Control messages carrying an \"id\" get an {\"type\":\"ack\",\"id\",\"ok\",\"error\"} reply.",
                 "tags": [
                     "browser"
                 ],
@@ -3311,7 +3311,7 @@ const docTemplate = `{
                 "concurrency": {
                     "description": "Concurrency is the DAD_CONCURRENCY mode (\"legacy\" or \"split\"). Clients\n(notably the web desktop) read it to decide whether opening the\nbrowser window needs the GUI session lease. Additive: older clients\nignore it.",
                     "type": "string",
-                    "example": "legacy"
+                    "example": "split"
                 }
             }
         },

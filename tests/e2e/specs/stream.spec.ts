@@ -19,22 +19,39 @@ test.describe.serial('browser stream', () => {
     }
   });
 
-  test('unknown session never opens the stream', async ({ page }) => {
+  // Split mode (the default): the ?session= check does not apply at all —
+  // viewing is passive and control rides the browser limiter, so a bogus
+  // session id neither blocks the connection nor refuses control. (Legacy
+  // mode's 409-at-connect for an unknown session is covered by the Go tests
+  // in cmd/dad/browser_stream_v1_test.go.)
+  test('unknown session is ignored: stream opens and control is acked', async ({ page }) => {
     await page.goto(`${BASE_URL}/portal/?token=${DAD_TOKEN}`);
-    const opened = await page.evaluate(
+    const ok = await page.evaluate(
       () =>
         new Promise<boolean>((resolve) => {
           const ws = new WebSocket(`ws://${location.host}/v1/browser/stream?session=ses_wrong`);
-          ws.onopen = () => {
-            ws.close();
-            resolve(true);
+          const timer = setTimeout(() => resolve(false), 10_000);
+          ws.onopen = () => ws.send(JSON.stringify({ type: 'navigate', url: 'about:blank', id: 7 }));
+          ws.onmessage = (ev) => {
+            if (typeof ev.data !== 'string') return;
+            try {
+              const m = JSON.parse(ev.data);
+              if (m.type === 'ack' && m.id === 7) {
+                clearTimeout(timer);
+                ws.close();
+                resolve(m.ok === true);
+              }
+            } catch {
+              // state frames etc. — keep waiting for the ack
+            }
           };
-          ws.onerror = () => resolve(false);
-          ws.onclose = () => resolve(false);
-          setTimeout(() => resolve(false), 5000);
+          ws.onerror = () => {
+            clearTimeout(timer);
+            resolve(false);
+          };
         }),
     );
-    expect(opened).toBe(false);
+    expect(ok).toBe(true);
   });
 
   test('live session streams frames', async ({ page }) => {

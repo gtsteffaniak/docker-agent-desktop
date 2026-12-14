@@ -50,9 +50,10 @@ test.describe.serial('desktop', () => {
     await page.goto(`${BASE_URL}/portal/?token=${DAD_TOKEN}`);
     await expect(page.getByTestId('computer-window-browser')).toBeVisible();
 
-    // Passive viewing takes no session lease (Phase 1b): the desktop binds
-    // its "user" lease lazily on the first control message, so navigating
-    // below is what acquires it — there is no lease to wait for beforehand.
+    // Passive viewing takes no session lease (Phase 1b). This server runs
+    // split mode (the default), where browser viewing AND control ride the
+    // browser-context limiter and never lease — so navigating below must
+    // still leave the GUI lease free (asserted after the navigation).
 
     const address = page.locator('.address');
     await address.click();
@@ -68,16 +69,16 @@ test.describe.serial('desktop', () => {
       )
       .toBe('about:blank');
 
-    // The navigate control bound the desktop's lease lazily.
+    // Split mode: the navigate control must NOT have bound the GUI lease.
     await expect
       .poll(
         async () => {
           const st = await api(request, 'GET', '/v1/session');
-          return st.json?.session?.holder?.name;
+          return st.json?.session?.holder?.name ?? null;
         },
-        { timeout: 15_000 },
+        { timeout: 5_000 },
       )
-      .toBe('desktop');
+      .toBeNull();
 
     // Terminal opens a window. Its app backend is Docker-only, so the iframe
     // behind it stays empty here — the window itself is the desktop's job.

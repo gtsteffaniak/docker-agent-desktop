@@ -14,6 +14,7 @@ import (
 
 	"github.com/gtsteffaniak/html-web-crawler/fetch"
 
+	"github.com/gtsteffaniak/docker-agent-desktop/internal/cdp"
 	"github.com/gtsteffaniak/docker-agent-desktop/internal/concurrency"
 )
 
@@ -245,6 +246,25 @@ func TestWebFetchRenderNeverSkipsRenderer(t *testing.T) {
 	res := decodeWebResult(t, body)
 	if res.RenderedJS {
 		t.Fatalf("render=never reported rendered_js: %+v", res)
+	}
+}
+
+// TestWebFetchRenderBlockedIs403 pins the mapping for a render the CDP
+// renderer refuses as blocked (e.g. a redirect to a private address):
+// render=always surfaces it as 403 category 2, not a bare 502.
+func TestWebFetchRenderBlockedIs403(t *testing.T) {
+	fix := webFixtureServer(t)
+	renderer := &fakeWebRenderer{err: fmt.Errorf("%w: rendered final URL http://169.254.169.254/ is a blocked destination", cdp.ErrRenderBlocked)}
+	a, _ := newWebTestAgent(t, concurrency.ModeLegacy, concurrency.Config{}, renderer)
+	srv := httptest.NewServer(a.handler())
+	defer srv.Close()
+
+	code, _, body := postWebFetch(t, srv, fmt.Sprintf(`{"url":%q,"render":"always"}`, fix.URL+"/article"), "tester")
+	if code != http.StatusForbidden {
+		t.Fatalf("render blocked: %d %s, want 403", code, body)
+	}
+	if !strings.Contains(body, `"category":2`) {
+		t.Fatalf("body missing category 2: %s", body)
 	}
 }
 

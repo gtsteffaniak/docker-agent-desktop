@@ -18,7 +18,7 @@ func mustAcquire(t *testing.T, m *Manager, cat Category, caller string) func() {
 }
 
 func TestParseMode(t *testing.T) {
-	for raw, want := range map[string]Mode{"": ModeLegacy, "legacy": ModeLegacy, "split": ModeSplit, " SPLIT ": ModeSplit} {
+	for raw, want := range map[string]Mode{"": ModeSplit, "legacy": ModeLegacy, " LEGACY ": ModeLegacy, "split": ModeSplit, " SPLIT ": ModeSplit} {
 		got, err := ParseMode(raw)
 		if err != nil || got != want {
 			t.Fatalf("ParseMode(%q) = %v, %v; want %v", raw, got, err, want)

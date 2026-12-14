@@ -22,6 +22,11 @@ services:
       # is unavailable (rootless Docker, Podman). See docs/security.md.
       DAD_EGRESS: "public"
       # DAD_EGRESS_ALLOW: "192.168.1.0/24,100.64.0.0/10"  # CIDRs/IPs only
+      # Concurrency: split (default) runs headless browser/files/shell work
+      # lease-free under limiter categories; the session lease gates only GUI
+      # input and app start/stop. Headless callers must send X-Dad-Caller.
+      # Set DAD_CONCURRENCY=legacy to restore the old single-lease behaviour.
+      # DAD_CONCURRENCY: "split"
     # The entrypoint needs NET_ADMIN once, at boot, to install the egress
     # ruleset; it then drops all capabilities via setpriv, so dad and its
     # children run with none. No other capability is granted.

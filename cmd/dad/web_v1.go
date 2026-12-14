@@ -406,7 +406,7 @@ func (a *Agent) webFetchInner(ctx context.Context, caller string, req webFetchRe
 	timeout := (rctx.Err() != nil || isTimeoutErr(rferr)) && ctx.Err() == nil
 	rcancel()
 	if res == nil {
-		if errors.Is(rferr, fetch.ErrSSRFBlocked) || errors.Is(rferr, cdp.ErrBlockedDestination) {
+		if errors.Is(rferr, fetch.ErrSSRFBlocked) || errors.Is(rferr, cdp.ErrBlockedDestination) || errors.Is(rferr, cdp.ErrRenderBlocked) {
 			return webErr(http.StatusForbidden, 2, "blocked non-public destination")
 		}
 		if timeout {

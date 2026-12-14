@@ -23,6 +23,8 @@ test.describe.serial('v1 api', () => {
     const meta = await api(request, 'GET', '/v1/meta');
     expect(meta.status).toBe(200);
     expect(meta.json.api_version).toBe('1');
+    // No DAD_CONCURRENCY is set for this server: split is the default.
+    expect(meta.json.concurrency).toBe('split');
 
     expect((await api(request, 'GET', '/v1/apps', { token: null })).status).toBe(401);
     expect((await api(request, 'GET', '/v1/apps', { token: 'wrong' })).status).toBe(401);
@@ -34,9 +36,11 @@ test.describe.serial('v1 api', () => {
 
   test('session lease: acquire, 409, keepalive, pause/resume, release', async ({ request }) => {
     await waitForSessionFree(request, 10_000);
+    // Split mode (the default): headless routes are lease-free, so the mkdir
+    // succeeds with no session at all. The lease below gates only GUI input.
     expect(
       (await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/gate' } })).status,
-    ).toBe(409);
+    ).toBe(200);
 
     const s = await acquire(request, 'e2e-playwright');
     sid = s.id;
@@ -51,12 +55,13 @@ test.describe.serial('v1 api', () => {
     expect(second.json.holder.name).toBe('e2e-playwright');
     expect(JSON.stringify(second.json)).not.toContain(sid);
 
-    // Mutations: missing / wrong session -> 409 naming the holder; live session -> 200.
-    expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/x' } })).status).toBe(409);
+    // Headless mutations ignore the session entirely in split mode: missing
+    // or wrong session ids still succeed (limiter-bounded, lease-free).
+    expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/x-nosession' } })).status).toBe(200);
     expect(
-      (await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/x' }, sid: 'ses_wrong' })).status,
-    ).toBe(409);
-    expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/x' }, sid })).status).toBe(200);
+      (await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/x-wrong' }, sid: 'ses_wrong' })).status,
+    ).toBe(200);
+    expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/x-live' }, sid })).status).toBe(200);
 
     // Keepalive pushes expires_at forward.
     await new Promise((r) => setTimeout(r, 1100));
@@ -64,10 +69,13 @@ test.describe.serial('v1 api', () => {
     expect(k.status).toBe(200);
     expect(Date.parse(k.json.expires_at)).toBeGreaterThan(Date.parse(s.expires_at));
 
-    // Pause blocks mutations even for the holder; resume restores them.
+    // Pause blocks GUI-category mutations even for the holder (headless work
+    // is unaffected); resume restores the GUI category.
     const p = await api(request, 'POST', '/v1/session/pause', { body: { session_id: sid } });
     expect(p.json.paused).toBe(true);
-    expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/y' }, sid })).status).toBe(409);
+    expect(
+      (await api(request, 'POST', '/v1/display/click', { body: { x: 1, y: 2 }, sid })).status,
+    ).toBe(409);
     await api(request, 'POST', '/v1/session/resume', { body: { session_id: sid } });
     expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/y' }, sid })).status).toBe(200);
 
@@ -161,9 +169,10 @@ test.describe.serial('v1 api', () => {
     expect(t.status).toBe(201);
     expect(t.json.evicted.id).toBe(h.id);
     expect(t.json.session.holder.name).toBe('e2e-taker');
-    expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/z' }, sid: h.id })).status).toBe(
-      409,
-    );
+    // The evicted holder's session no longer unlocks the GUI category.
+    expect(
+      (await api(request, 'POST', '/v1/display/click', { body: { x: 1, y: 2 }, sid: h.id })).status,
+    ).toBe(409);
     sid = t.json.session.id;
     expect((await api(request, 'POST', '/v1/files/mkdir', { body: { path: 'pw-e2e/z' }, sid })).status).toBe(200);
 

@@ -52,7 +52,10 @@ func (s *Screencast) RefreshNav(ctx context.Context) error {
 	return nil
 }
 
-func (s *Screencast) refreshNavQuiet() { _ = s.RefreshNav(context.Background()) }
+// refreshNavQuiet refreshes navigation state best-effort. It derives from the
+// lifetime context so a refresh racing connection teardown ends promptly
+// instead of lingering until the call timeout.
+func (s *Screencast) refreshNavQuiet() { _ = s.RefreshNav(s.life) }
 
 func (s *Screencast) pollNav(life context.Context) {
 	t := time.NewTicker(navPollInterval)
