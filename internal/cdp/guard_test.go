@@ -83,8 +83,41 @@ func TestResolvePublicIPsRebindingSequence(t *testing.T) {
 	}
 }
 
+// TestResolvePublicIPsUnspecifiedAnswersBlocked pins the rebinding-adjacent
+// case: a perfectly public-looking hostname whose DNS answer is the
+// unspecified address (:: AAAA or 0.0.0.0 A) must be rejected whole — a
+// connect to either lands on loopback. Mixed public+unspecified answers
+// fail too, per the any-blocked-answer rule.
+func TestResolvePublicIPsUnspecifiedAnswersBlocked(t *testing.T) {
+	cases := map[string][]string{
+		"aaaa-unspec.example":  {"::"},
+		"a-unspec.example":     {"0.0.0.0"},
+		"mixed-unspec.example": {"93.184.216.34", "::"},
+		"mixed-zero.example":   {"93.184.216.34", "0.0.0.0"},
+	}
+	for host, addrs := range cases {
+		want := make([]netip.Addr, 0, len(addrs))
+		for _, a := range addrs {
+			want = append(want, netip.MustParseAddr(a))
+		}
+		withLookup(t, func(ctx context.Context, h string) ([]netip.Addr, error) {
+			if h != host {
+				t.Fatalf("lookup for %q, want %q", h, host)
+			}
+			return want, nil
+		})
+		if _, err := ResolvePublicIPs(context.Background(), host); !errors.Is(err, ErrBlockedDestination) {
+			t.Errorf("ResolvePublicIPs(%q -> %v) err = %v, want blocked", host, addrs, err)
+		}
+		// The dial path judges the same answer and must refuse pre-dial.
+		if _, err := GuardedDialContext(context.Background(), "tcp", net.JoinHostPort(host, "8080")); !errors.Is(err, ErrBlockedDestination) {
+			t.Errorf("GuardedDialContext(%s:8080) err = %v, want blocked", host, err)
+		}
+	}
+}
+
 func TestGuardedDialBlocksBeforeDial(t *testing.T) {
-	for _, addr := range []string{"127.0.0.1:8080", "169.254.169.254:80", "[::1]:9222", "localhost:8081", "10.0.0.1:443"} {
+	for _, addr := range []string{"127.0.0.1:8080", "169.254.169.254:80", "[::1]:9222", "localhost:8081", "10.0.0.1:443", "[::]:8080", "0.0.0.0:8080", "[::ffff:0.0.0.0]:9222", "224.0.0.1:80", "[ff02::1]:80"} {
 		_, err := GuardedDialContext(context.Background(), "tcp", addr)
 		if !errors.Is(err, ErrBlockedDestination) {
 			t.Errorf("GuardedDialContext(%q) err = %v, want blocked", addr, err)
@@ -94,7 +127,7 @@ func TestGuardedDialBlocksBeforeDial(t *testing.T) {
 
 func TestValidatePublicURL(t *testing.T) {
 	ctx := context.Background()
-	for _, raw := range []string{"file:///etc/passwd", "chrome://settings", "gopher://example.com/", "http://127.0.0.1/admin", "https://metadata.google.internal/"} {
+	for _, raw := range []string{"file:///etc/passwd", "chrome://settings", "gopher://example.com/", "http://127.0.0.1/admin", "https://metadata.google.internal/", "http://[::]:8080/", "http://0.0.0.0/"} {
 		u, _ := url.Parse(raw)
 		if err := ValidatePublicURL(ctx, u); !errors.Is(err, ErrBlockedDestination) {
 			t.Errorf("ValidatePublicURL(%q) err = %v, want blocked", raw, err)
@@ -111,6 +144,9 @@ func TestFetchBlockedURL(t *testing.T) {
 		"http://127.0.0.1:8080/x":            true,
 		"https://169.254.169.254/":           true,
 		"http://[::1]/":                      true,
+		"http://[::]:8080/x":                 true,
+		"http://0.0.0.0:8080/x":              true,
+		"http://[::ffff:0.0.0.0]/x":          true,
 		"http://localhost/x":                 true,
 		"http://foo.localhost/x":             true,
 		"file:///etc/passwd":                 true,

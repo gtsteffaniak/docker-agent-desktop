@@ -86,7 +86,10 @@ func BlockedEgressURL(rawURL string, allow []netip.Prefix) bool {
 // as 0.0.0.0. Unspecified and multicast addresses are blocked
 // unconditionally — no allow entry can exempt them, because on Linux a
 // connect to :: or 0.0.0.0 lands on loopback (dad's own API) even though
-// neither is a loopback-range address. Next, allow-listed prefixes exempt
+// neither is a loopback-range address. (This first check mirrors the
+// crawler library's isPublicIP in fetch/transport.go, which rejects
+// IsMulticast() || IsUnspecified(); the remaining checks here are
+// strictly stronger.) Next, allow-listed prefixes exempt
 // an address (the DAD_EGRESS_ALLOW LAN use case). Everything that is not
 // global unicast (loopback, RFC1918, link-local, CGNAT, ULA, …) is then
 // blocked, and finally the explicit blockedEgressPrefixes — still needed
