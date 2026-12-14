@@ -22,7 +22,12 @@ func TestResolvePublicIPsLiteralBlocked(t *testing.T) {
 	for _, host := range []string{
 		"127.0.0.1", "127.0.0.5", "10.0.0.9", "172.16.3.4", "192.168.1.1",
 		"169.254.169.254", "100.64.1.1", "0.0.0.0", "::1", "fd00::1", "fe80::1",
+		"::",               // unspecified v6: connects to loopback
+		"::ffff:0.0.0.0",   // 4-in-6 unspecified must unmap before judging
 		"::ffff:127.0.0.1", // 4-in-6 must unmap before judging
+		"224.0.0.1",        // multicast v4
+		"ff02::1",          // multicast v6
+		"240.0.0.1",        // reserved 240/4
 	} {
 		if _, err := ResolvePublicIPs(context.Background(), host); !errors.Is(err, ErrBlockedDestination) {
 			t.Errorf("ResolvePublicIPs(%q) err = %v, want ErrBlockedDestination", host, err)

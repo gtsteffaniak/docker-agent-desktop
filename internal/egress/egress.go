@@ -201,10 +201,24 @@ var publicDropV6 = []string{
 	"ff00::/8",
 }
 
+// preLoopbackDropV4/V6 are destinations that are never legitimate dial
+// targets — "this network", multicast and the reserved 240/4 (v4), the
+// unspecified address and multicast (v6) — dropped before even the
+// loopback accept. Placement matters: on Linux a connect to 0.0.0.0 or ::
+// lands on loopback, so the generic drops further down the chain (after
+// `oifname "lo" accept`) would never be evaluated for them; these must
+// precede it. Nothing dad, Chromium or Broadway dials legitimately uses
+// these destinations (control-plane traffic is 127.0.0.1/::1).
+var preLoopbackDropV4 = []string{"0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4"}
+var preLoopbackDropV6 = []string{"::/128", "ff00::/8"}
+
 // BuildRuleset renders the nftables ruleset for cfg. ModeOpen renders
 // nothing. The output is deterministic for a given config.
 //
 // Rule order matters and is deliberate, in every mode:
+//  0. never-legitimate destinations (unspecified, multicast, reserved)
+//     drop first — even on loopback, where ::/0.0.0.0 connects would
+//     otherwise land (see preLoopbackDropV4/V6);
 //  1. loopback and established/related traffic always pass (dad's own
 //     control plane, replies to published ports);
 //  2. DNS to the configured resolvers passes next, even when a resolver is
@@ -232,6 +246,15 @@ func BuildRuleset(cfg Config) (string, error) {
 	fmt.Fprintf(&b, "table inet %s {\n", TableName)
 	b.WriteString("    chain output {\n")
 	fmt.Fprintf(&b, "        type filter hook output priority 0; policy %s;\n", policy)
+	b.WriteString("        # Never-legitimate destinations drop before loopback: a connect\n")
+	b.WriteString("        # to 0.0.0.0 or :: lands on lo, so the lo accept below must not\n")
+	b.WriteString("        # precede these drops.\n")
+	for _, p := range preLoopbackDropV4 {
+		fmt.Fprintf(&b, "        ip daddr %s drop\n", p)
+	}
+	for _, p := range preLoopbackDropV6 {
+		fmt.Fprintf(&b, "        ip6 daddr %s drop\n", p)
+	}
 	b.WriteString("        # Loopback: dad, broadwayd and Chromium CDP all live here.\n")
 	b.WriteString("        oifname \"lo\" accept\n")
 	b.WriteString("        ip daddr 127.0.0.0/8 accept\n")
@@ -267,11 +290,24 @@ func BuildRuleset(cfg Config) (string, error) {
 	} else {
 		b.WriteString("        # Private, link-local/metadata, CGNAT, multicast and reserved\n")
 		b.WriteString("        # destinations are unreachable from inside the container.\n")
+		// The pre-loopback drops above already cover their ranges; skip
+		// them here so each range appears once.
+		already := make(map[string]bool, len(preLoopbackDropV4)+len(preLoopbackDropV6))
+		for _, p := range preLoopbackDropV4 {
+			already[p] = true
+		}
+		for _, p := range preLoopbackDropV6 {
+			already[p] = true
+		}
 		for _, p := range publicDropV4 {
-			fmt.Fprintf(&b, "        ip daddr %s drop\n", p)
+			if !already[p] {
+				fmt.Fprintf(&b, "        ip daddr %s drop\n", p)
+			}
 		}
 		for _, p := range publicDropV6 {
-			fmt.Fprintf(&b, "        ip6 daddr %s drop\n", p)
+			if !already[p] {
+				fmt.Fprintf(&b, "        ip6 daddr %s drop\n", p)
+			}
 		}
 	}
 	b.WriteString("    }\n")
