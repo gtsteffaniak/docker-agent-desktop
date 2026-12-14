@@ -138,7 +138,7 @@ definitions:
           (notably the web desktop) read it to decide whether opening the
           browser window needs the GUI session lease. Additive: older clients
           ignore it.
-        example: legacy
+        example: split
         type: string
     type: object
   main.appStartResponse:
@@ -1365,8 +1365,9 @@ paths:
         travels as ?session=<id> at connect, or a {"type":"session","session_id":"..."}
         message that (re)binds the socket mid-connection. Frames and state flow without
         a session (reads); every control message is refused while no live, unpaused
-        session is bound. A ?session= naming no live session is a 409 at connect time.
-        Control messages carrying an "id" get an {"type":"ack","id","ok","error"}
+        session is bound. A ?session= naming no live session is a 409 at connect time
+        in legacy mode; in split mode (the default) the parameter is ignored and control
+        rides the browser limiter. Control messages carrying an "id" get an {"type":"ack","id","ok","error"}
         reply.'
       parameters:
       - description: Agent token (or the dad_token cookie)

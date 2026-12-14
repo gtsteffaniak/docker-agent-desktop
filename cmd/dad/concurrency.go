@@ -3,14 +3,14 @@
 // shell/file/browser work and vice versa. Split mode (DAD_CONCURRENCY=split)
 // replaces that with four limiter categories (see internal/concurrency)
 // plus the GUI session lease, which remains exclusive for real input and
-// control: display input and app start/stop. Legacy mode keeps the old
-// behaviour exactly and is the default, so clients built on the lease
-// contract (the web desktop, quantum-bots) are unaffected until an operator
-// opts in.
+// control: display input and app start/stop. Split is the default (clients
+// migrated to the caller-attributed limiter contract); legacy mode keeps
+// the old single-lease behaviour exactly and is available as an explicit
+// opt-out via DAD_CONCURRENCY=legacy.
 //
 // Every category limit is configurable:
 //
-//	DAD_CONCURRENCY          legacy (default) | split
+//	DAD_CONCURRENCY          split (default) | legacy
 //	DAD_BROWSER_CONTEXT_MAX  Chromium contexts (default 2)
 //	DAD_FETCH_MAX            reserved web-fetch slots (default 8)
 //	DAD_FILE_READ_MAX        concurrent file reads (default 16)
@@ -80,7 +80,9 @@ func withCallerContext(ctx context.Context, r *http.Request) context.Context {
 }
 
 // concurrencyMode returns the configured mode. Agents built without one
-// (tests) report legacy, matching the process default.
+// (tests that construct an Agent literal directly) report legacy; the
+// process default is split (see concurrency.ParseMode), and tests that
+// exercise split mode set the field explicitly.
 func (a *Agent) concurrencyMode() concurrency.Mode {
 	if a.concMode == concurrency.ModeSplit {
 		return concurrency.ModeSplit
@@ -179,11 +181,9 @@ func envLimit(getenv func(string) string, name string, def int) (int, error) {
 }
 
 // parseConcurrencyConfig reads DAD_CONCURRENCY and the per-category limit
-// env vars. The default mode is legacy: existing clients (web desktop,
-// quantum-bots) rely on the lease contract for every mutating route, and
-// split changes that authorisation surface, so it stays opt-in until it has
-// soak time. The manager is built either way so /v1/concurrency can report
-// the would-be limits in legacy mode.
+// env vars. The default mode is split (see concurrency.ParseMode); legacy
+// is an explicit opt-out. The manager is built either way so
+// /v1/concurrency can report the would-be limits in legacy mode.
 func parseConcurrencyConfig(getenv func(string) string) (concurrency.Mode, *concurrency.Manager, error) {
 	mode, err := concurrency.ParseMode(getenv("DAD_CONCURRENCY"))
 	if err != nil {

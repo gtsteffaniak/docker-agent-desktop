@@ -82,8 +82,17 @@ func TestParseConcurrencyConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if mode != concurrency.ModeSplit {
+		t.Fatalf("default mode = %v, want split", mode)
+	}
+
+	// Legacy remains available as an explicit opt-out.
+	mode, _, err = parseConcurrencyConfig(getenv(map[string]string{"DAD_CONCURRENCY": "legacy"}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mode != concurrency.ModeLegacy {
-		t.Fatalf("default mode = %v, want legacy", mode)
+		t.Fatalf("explicit legacy mode = %v, want legacy", mode)
 	}
 	limits := map[concurrency.Category]int{}
 	for _, c := range mgr.Status().Categories {

@@ -3,8 +3,8 @@
 // and caller attribution for whoever holds each slot.
 //
 // The four categories are: Chromium browser contexts (the visible page plus
-// headless renders), pure-Go web fetch (reserved for Phase 3's /v1/web/fetch,
-// lease-free), fast file reads, and CLI work split into foreground shell exec
+// headless renders), pure-Go web fetch (Phase 3's /v1/web/fetch, lease-free),
+// fast file reads, and CLI work split into foreground shell exec
 // and background shell jobs. The interactive GUI session is deliberately not
 // here: it stays the single exclusive lease in cmd/dad's session store.
 //
@@ -34,15 +34,16 @@ const (
 	ModeSplit Mode = "split"
 )
 
-// ParseMode parses a DAD_CONCURRENCY value. Empty means the default, legacy:
-// the session-lease contract existing clients (the web desktop, quantum-bots)
-// were built against stays the behaviour until an operator opts in.
+// ParseMode parses a DAD_CONCURRENCY value. Empty means the default, split:
+// the limiter-based contract is what current clients (the web desktop,
+// quantum-bots) are built for, and legacy is an explicit opt-out for
+// operators who still want the single-lease behaviour.
 func ParseMode(raw string) (Mode, error) {
 	switch Mode(strings.ToLower(strings.TrimSpace(raw))) {
-	case "", ModeLegacy:
-		return ModeLegacy, nil
-	case ModeSplit:
+	case "", ModeSplit:
 		return ModeSplit, nil
+	case ModeLegacy:
+		return ModeLegacy, nil
 	}
 	return "", fmt.Errorf("invalid DAD_CONCURRENCY %q: want %q or %q", raw, ModeLegacy, ModeSplit)
 }

@@ -95,15 +95,16 @@ func (s *wsSocket) writeJSON(ctx context.Context, v any) error {
 // {"type":"session","session_id":"..."} message that (re)binds the socket
 // mid-connection. Frames and state flow without a session (reads); every
 // control message is refused while no live, unpaused session is bound. A
-// ?session= that names no live session is a 409 at connect time, so an API
-// client learns immediately instead of on its first command.
+// ?session= that names no live session is a 409 at connect time (legacy
+// mode), so an API client learns immediately instead of on its first
+// command; in split mode the parameter is ignored entirely.
 //
 // Down: binary JPEG frames and {"type":"state", ...} navigation state. Up:
 // {"type":"navigate","url":...}, {"type":"back"|"forward"|"reload"},
 // {"type":"pointer"|"key"|"scroll"|"paste", ...} and {"type":"size","w","h","scale"}.
 // Control messages with an "id" get an {"type":"ack","id","ok","error"} reply.
 // @Summary Browser live stream
-// @Description The live browser socket: binary JPEG frames and navigation-state messages pumped down, navigate/pointer/key/scroll/paste/size commands read in order. A WebSocket cannot carry the X-Dad-Session header, so the session travels as ?session=<id> at connect, or a {"type":"session","session_id":"..."} message that (re)binds the socket mid-connection. Frames and state flow without a session (reads); every control message is refused while no live, unpaused session is bound. A ?session= naming no live session is a 409 at connect time. Control messages carrying an "id" get an {"type":"ack","id","ok","error"} reply.
+// @Description The live browser socket: binary JPEG frames and navigation-state messages pumped down, navigate/pointer/key/scroll/paste/size commands read in order. A WebSocket cannot carry the X-Dad-Session header, so the session travels as ?session=<id> at connect, or a {"type":"session","session_id":"..."} message that (re)binds the socket mid-connection. Frames and state flow without a session (reads); every control message is refused while no live, unpaused session is bound. A ?session= naming no live session is a 409 at connect time in legacy mode; in split mode (the default) the parameter is ignored and control rides the browser limiter. Control messages carrying an "id" get an {"type":"ack","id","ok","error"} reply.
 // @Tags browser
 // @Param X-Dad-Token header string false "Agent token (or the dad_token cookie)"
 // @Param session query string false "Session id to bind at connect (control messages need a live, unpaused session bound)"
