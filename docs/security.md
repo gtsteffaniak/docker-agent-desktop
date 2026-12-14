@@ -60,9 +60,10 @@ its own:
 1. **Dial-time IP check (pure-Go and proxy).** Every connection dad opens
    for a fetch — direct HTTP or through the render proxy — resolves the
    hostname and dials only if *every* resolved address is public
-   (loopback, RFC1918, link-local incl. `169.254.169.254`, CGNAT, ULA and
-   friends refused; `localhost`/`*.localhost`/`metadata.google.internal`
-   refused by name). The check runs on the addresses actually dialed, so
+   (loopback, RFC1918, link-local incl. `169.254.169.254`, CGNAT, ULA,
+   the unspecified addresses `::`/`0.0.0.0` — a connect to either lands
+   on loopback, i.e. dad itself — multicast and reserved ranges refused;
+   `localhost`/`*.localhost`/`metadata.google.internal` refused by name). The check runs on the addresses actually dialed, so
    DNS rebinding (public answer first, private second) is judged on the
    second answer. Redirect hops re-validate scheme and addresses.
 2. **In-process SSRF proxy for renders.** Isolated Chromium contexts are

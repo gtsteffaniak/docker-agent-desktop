@@ -156,8 +156,10 @@ func TestBuildRulesetPublic(t *testing.T) {
 		"ip daddr 192.168.0.0/16 drop",
 		"ip daddr 169.254.0.0/16 drop",
 		"ip daddr 100.64.0.0/10 drop",
+		"ip daddr 0.0.0.0/8 drop",
 		"ip daddr 224.0.0.0/4 drop",
 		"ip daddr 240.0.0.0/4 drop",
+		"ip6 daddr ::/128 drop",
 		"ip6 daddr fc00::/7 drop",
 		"ip6 daddr fe80::/10 drop",
 		"ip6 daddr ff00::/8 drop",
@@ -165,6 +167,19 @@ func TestBuildRulesetPublic(t *testing.T) {
 	} {
 		if !strings.Contains(rs, want) {
 			t.Errorf("ruleset missing %q\n%s", want, rs)
+		}
+	}
+	// Ordering: the never-legitimate drops (unspecified, multicast,
+	// reserved) must precede the loopback accept — a connect to :: or
+	// 0.0.0.0 lands on lo, so a drop after `oifname "lo" accept` would
+	// never be evaluated for it. Each such range appears exactly once.
+	loAt := strings.Index(rs, `oifname "lo" accept`)
+	for _, pre := range []string{"ip daddr 0.0.0.0/8 drop", "ip daddr 224.0.0.0/4 drop", "ip daddr 240.0.0.0/4 drop", "ip6 daddr ::/128 drop", "ip6 daddr ff00::/8 drop"} {
+		if at := strings.Index(rs, pre); at < 0 || at > loAt {
+			t.Errorf("pre-loopback drop %q at %d, lo accept at %d\n%s", pre, at, loAt, rs)
+		}
+		if n := strings.Count(rs, pre); n != 1 {
+			t.Errorf("pre-loopback drop %q appears %d times, want 1\n%s", pre, n, rs)
 		}
 	}
 	// Ordering: DNS and allow-list exceptions must precede the drops that
@@ -202,8 +217,13 @@ func TestBuildRulesetWebOnly(t *testing.T) {
 			t.Errorf("ruleset missing %q\n%s", want, rs)
 		}
 	}
-	// Default-deny means no explicit per-range drops are needed, and no
-	// non-web port pinholes beyond DNS.
+	// Beyond the pre-loopback never-legitimate drops, default-deny needs no
+	// explicit per-range drops, and no non-web port pinholes beyond DNS.
+	for _, pre := range []string{"ip daddr 0.0.0.0/8 drop", "ip6 daddr ::/128 drop"} {
+		if at, loAt := strings.Index(rs, pre), strings.Index(rs, `oifname "lo" accept`); at < 0 || at > loAt {
+			t.Errorf("web-only pre-loopback drop %q at %d, lo accept at %d\n%s", pre, at, loAt, rs)
+		}
+	}
 	for _, banned := range []string{"192.168.0.0/16 drop", "udp dport 443", "tcp dport 22", "tcp dport 53 } accept\n        tcp"} {
 		if strings.Contains(rs, banned) {
 			t.Errorf("web-only ruleset contains %q\n%s", banned, rs)

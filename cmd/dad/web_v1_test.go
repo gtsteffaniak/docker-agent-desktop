@@ -180,6 +180,12 @@ func TestWebFetchSSRFBlockedProductionClient(t *testing.T) {
 		"http://169.254.169.254/latest/meta-data/",
 		"http://[::1]:8080/",
 		"http://10.0.0.1/",
+		// Unspecified addresses: on Linux a connect to :: or 0.0.0.0 lands
+		// on loopback (dad's own API), so they are non-public even though
+		// they are neither loopback-range nor "private".
+		"http://[::]:1/",
+		"http://0.0.0.0:1/",
+		"http://[::ffff:0.0.0.0]:1/",
 	} {
 		code, _, body := postWebFetch(t, srv, fmt.Sprintf(`{"url":%q}`, raw), "tester")
 		if code != http.StatusForbidden {
@@ -187,6 +193,16 @@ func TestWebFetchSSRFBlockedProductionClient(t *testing.T) {
 		}
 		if !strings.Contains(body, `"category":3`) {
 			t.Errorf("%s: body missing category 3: %s", raw, body)
+		}
+	}
+	// The render phase refuses them too (403, category 2).
+	for _, raw := range []string{"http://[::]:1/", "http://0.0.0.0:1/"} {
+		code, _, body := postWebFetch(t, srv, fmt.Sprintf(`{"url":%q,"render":"always"}`, raw), "tester")
+		if code != http.StatusForbidden {
+			t.Errorf("render %s: status %d, want 403 (%s)", raw, code, body)
+		}
+		if !strings.Contains(body, `"category":2`) {
+			t.Errorf("render %s: body missing category 2: %s", raw, body)
 		}
 	}
 }
