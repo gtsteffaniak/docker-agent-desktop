@@ -16,7 +16,7 @@ Set these as environment variables on `docker run` or in `make dev`.
 | `DAD_EGRESS_ALLOW` | unset | Comma-separated CIDRs/IPs excepted from the egress drops (for example a LAN subnet or a Tailscale CGNAT CIDR). Hostnames are rejected. |
 | `DAD_CHILD_OOM_SCORE_ADJ` | `400` | Amount added to every spawned child process's `oom_score_adj` so the kernel OOM killer reaps runaway shells/tabs before `dad`. `0` disables. |
 | `DAD_BROWSER_IDLE_MINUTES` | `30` | Stop Chromium after this many minutes with no command or input from a client. The next navigation starts it again. `0` disables the idle stop. |
-| `DAD_CONCURRENCY` | `legacy` | Concurrency mode: `legacy` (one exclusive session lease gates every mutating route) or `split` (headless categories run lease-free under limiters; only GUI input/control needs the lease). See [Concurrency](#concurrency-dad_concurrency). |
+| `DAD_CONCURRENCY` | `split` | Concurrency mode: `split` (default; headless categories run lease-free under limiters, only GUI input/control needs the lease) or `legacy` (opt-out: one exclusive session lease gates every mutating route). See [Concurrency](#concurrency-dad_concurrency). |
 | `DAD_BROWSER_CONTEXT_MAX` | `2` | Chromium contexts allowed at once (the visible page plus headless renders). Split mode only. |
 | `DAD_FETCH_MAX` | `8` | Pure-Go web-fetch slots for `/v1/web/fetch` (category 3). Enforced in both concurrency modes for that endpoint. |
 | `DAD_WEB_FETCH_QUEUE_MS` | `2000` | Category-3 queue wait for `/v1/web/fetch` before `429`. |
@@ -81,10 +81,12 @@ browser process once its startup settles.
 
 ## Concurrency (`DAD_CONCURRENCY`)
 
-`legacy` (default) is the original contract: one exclusive session lease gates every mutating
-route, so passive desktop viewing, shell work and file work all contend for the same lease.
-`split` replaces that with four limiter categories plus the GUI lease, so headless work never
-waits on a human watching the desktop (and vice versa):
+`split` (the default) replaces the single exclusive lease with limiter categories plus the
+GUI lease, so headless work never waits on a human watching the desktop (and vice versa).
+`legacy` is an explicit opt-out preserving the original contract: one exclusive session lease
+gates every mutating route, so passive desktop viewing, shell work and file work all contend
+for the same lease. Headless callers must send `X-Dad-Caller: <id>` (required on
+`/v1/web/fetch`; attribution for limiter slots and `429` holder naming everywhere else):
 
 | Category | Bound | Lease in split mode | Notes |
 |----------|-------|---------------------|-------|
@@ -111,12 +113,13 @@ of 2g) if your workload genuinely renders three pages at once.
 A table-driven contract test (`TestRouteMatrixCoversEveryRoute`) pins every route's category;
 adding a route without classifying it fails the build.
 
-**Why legacy is still the default:** split changes the authorisation surface for mutating
-routes — existing clients (the web desktop, quantum-bots) were built on "mutating ⇒ lease", and
-their session handling (lazy acquire, keepalive, 409 retry-under-fresh-session) is battle-tested
-against it. Split ships opt-in so it can soak before becoming the default; flipping is a
-one-env rollback either way. The `/v1` shapes are identical in both modes (additive only:
-`429` limiter errors, the `concurrency` field on `/v1/meta`, `GET /v1/concurrency`).
+**Why split is the default now:** split shipped opt-in (Phase 1b) so it could soak; current
+clients have since migrated to the caller-attributed contract — quantum-bots sends
+`X-Dad-Caller`, distinguishes limiter `429`s from lease `409`s, and launches computers in
+split mode deliberately — and the web desktop reads the mode from `/v1/meta` and adapts.
+Rollback is one env var either way (`DAD_CONCURRENCY=legacy` restores the single-lease
+contract exactly). The `/v1` shapes are identical in both modes (additive only: `429` limiter
+errors, the `concurrency` field on `/v1/meta`, `GET /v1/concurrency`).
 
 **Caller attribution:** any client may send `X-Dad-Caller: <id>`. It is logged on the request
 line, recorded as the holder name for limiter slots and activity events, and named in errors —

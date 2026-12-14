@@ -4,7 +4,7 @@ This page describes the container's egress defences as of Phase 1a, and the
 CDP spike that proves the browser layer planned for Phase 3. Configuration
 reference: [configuration.md](configuration.md#egress-firewall-dad_egress).
 
-Phase 1b's concurrency split (`DAD_CONCURRENCY=split`) changes who may call
+Phase 1b's concurrency split (now the default mode, `DAD_CONCURRENCY=split`) changes who may call
 mutating routes concurrently, but not the egress/privilege model: the
 nftables ruleset, the root→`bot` privilege drop and `oom_score_adj` child
 protection are untouched, and every category still runs unprivileged inside

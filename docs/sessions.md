@@ -2,7 +2,7 @@
 
 At most one live session may drive the computer at a time. This is the contract the agent side (any HTTP or MCP client) implements against. The session is a lease on the whole computer, not on one app: while an agent holds it, the user can still watch — and take over from — the desktop, but no second agent can drive it.
 
-> **Split mode (`DAD_CONCURRENCY=split`, Phase 1b):** the lease still exists and still gates the GUI category — display input and app start/stop — in both modes. What changes in split mode is that headless work (browser, files, shell) no longer needs the lease at all: it is bounded by limiter categories instead (see [configuration.md](configuration.md#concurrency-dad_concurrency) and the split-mode section below). Everything on this page about acquiring/keeping/releasing the lease is unchanged; only *which routes demand it* differs. Legacy mode remains the default.
+> **Split mode (`DAD_CONCURRENCY=split`, Phase 1b):** the lease still exists and still gates the GUI category — display input and app start/stop — in both modes. What changes in split mode is that headless work (browser, files, shell) no longer needs the lease at all: it is bounded by limiter categories instead (see [configuration.md](configuration.md#concurrency-dad_concurrency) and the split-mode section below). Everything on this page about acquiring/keeping/releasing the lease is unchanged; only *which routes demand it* differs. Split is the default; `DAD_CONCURRENCY=legacy` opts back into the lease-gates-everything contract.
 
 ## Acquiring
 
@@ -43,7 +43,7 @@ The live browser socket (`GET /v1/browser/stream`, see [api.md](api.md)) cannot 
 
 ## Split mode: what the lease gates
 
-With `DAD_CONCURRENCY=split` the lease gates only the GUI category:
+In split mode (the default) the lease gates only the GUI category:
 
 - **Needs the lease (both modes):** `POST /v1/display/click|type|key|scroll|drag`, `POST /v1/apps/start|stop`, and the matching MCP tools. Real input/control of the shared screen stays single-driver.
 - **Lease-free in split (lease-gated in legacy):** shell exec and job kill, file writes, and every browser mutation. These are bounded by limiter categories instead — browser contexts (default 2), file reads (16), foreground shell (6), background jobs (8, fail-fast) — with FIFO queueing and a `429` naming the current holders when saturated. See [configuration.md](configuration.md#concurrency-dad_concurrency).

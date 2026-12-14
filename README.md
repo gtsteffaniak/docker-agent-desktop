@@ -42,6 +42,10 @@ docker run --rm --cap-add=NET_ADMIN -p 8080:8080 -e DAD_TOKEN=change-me docker-a
 
 The container refuses to start without `DAD_TOKEN`.
 
+## Upgrading: split concurrency is now the default
+
+`DAD_CONCURRENCY` unset now runs **split** mode: headless work (browser, files, shell) is lease-free under limiter categories, and the session lease gates only GUI input and app start/stop. **Headless callers must now send `X-Dad-Caller: <id>` on every call** — it is required on `POST /v1/web/fetch` (missing caller → `400`) and attributes limiter slots (and `429` holders) everywhere else. To restore the old single-lease behaviour exactly, set `DAD_CONCURRENCY=legacy`. See [configuration.md](docs/configuration.md#concurrency-dad_concurrency).
+
 ## Documentation
 
 | Page | Covers |
