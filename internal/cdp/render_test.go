@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,10 @@ func TestCDPRendererRealChromium(t *testing.T) {
 		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
 		"--disable-quic",
 		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+		// Isolated profile: the default profile dir can carry a stale
+		// singleton lock from a killed browser, which makes Chromium exit
+		// immediately and the debugging endpoint never come up.
+		"--user-data-dir="+filepath.Join(t.TempDir(), "chrome"),
 		"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9223",
 		"about:blank")
 	cmd.Stdout = io.Discard

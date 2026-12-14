@@ -468,6 +468,13 @@ func (c *renderConn) render(ctx context.Context, rawURL, proxyAddr string) (*Ren
 	if finalURL == "" {
 		finalURL = rawURL
 	}
+	if u, err := url.Parse(finalURL); err == nil && fetchBlockedURL(u) {
+		// The navigation ended at a blocked destination (typically a
+		// redirect to one): something answered anyway — e.g. the SSRF
+		// proxy's own refusal body, rendered as if it were the page.
+		// Never present that as a successful render of the target.
+		return nil, fmt.Errorf("%w: rendered final URL %s is a blocked destination", ErrRenderBlocked, finalURL)
+	}
 	return &RenderedPage{HTML: evRes.Result.Value, FinalURL: finalURL, StatusCode: status}, nil
 }
 

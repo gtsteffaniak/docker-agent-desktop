@@ -25,6 +25,7 @@ const callTimeout = 10 * time.Second
 // Screencast captures JPEG frames from Page.startScreencast.
 type Screencast struct {
 	conn    *websocket.Conn
+	life    context.Context    // connection lifetime; cancelled on Close or read-loop exit
 	cancel  context.CancelFunc // ends the connection's lifetime context
 	nextID  atomic.Int64
 	writeMu sync.Mutex
@@ -76,6 +77,7 @@ func connect(ctx context.Context, wsURL string, linger time.Duration) (*Screenca
 	life, cancel := context.WithCancel(context.Background())
 	s := &Screencast{
 		conn:        conn,
+		life:        life,
 		cancel:      cancel,
 		pending:     make(map[int64]chan result),
 		frameNotify: make(chan struct{}),
@@ -118,6 +120,10 @@ type message struct {
 func (s *Screencast) readLoop(life context.Context) {
 	defer close(s.done)
 	defer s.failPending()
+	// End the lifetime context as the loop exits (Chromium dropped), so
+	// fire-and-forget callers derived from it (frame acks, nav refreshes)
+	// stop waiting instead of lingering until their call timeout.
+	defer s.cancel()
 	for {
 		_, data, err := s.conn.Read(life)
 		if err != nil {
@@ -160,9 +166,11 @@ func (s *Screencast) onFrame(params json.RawMessage) {
 	}
 	s.storeFrame(raw)
 	// Fire-and-forget acknowledgement. It cannot be sent from the read loop, which must stay
-	// free to read the response. failPending or the timeout ends it if Chromium goes away.
+	// free to read the response. It derives from the lifetime context so it ends promptly
+	// when the connection closes or Chromium goes away — including when this goroutine is
+	// scheduled only after failPending has already run.
 	go func(sid int) {
-		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		ctx, cancel := context.WithTimeout(s.life, callTimeout)
 		defer cancel()
 		_, _ = s.Call(ctx, "Page.screencastFrameAck", map[string]any{"sessionId": sid})
 	}(p.SessionID)
